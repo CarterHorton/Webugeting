@@ -1,3 +1,5 @@
+import type { Appearance } from "./appearance";
+import type { OnboardingStep } from "./onboarding";
 import type { Role } from "./roles";
 import type { Category } from "./categories";
 import type { CategoryTotal, WeeklySnapshot } from "./leaderboard";
@@ -17,6 +19,14 @@ export interface Me {
   joinedAt: number;
   /** "user" for everyone but staff. Staff see the Admin dashboard. */
   role: Role;
+  appearance: Appearance;
+  onboarding: OnboardingSummary;
+}
+
+export interface OnboardingSummary {
+  /** new: just signed up. in-progress: some steps answered. done: finished or skipped. legacy: account predates onboarding. */
+  status: "new" | "in-progress" | "done" | "legacy";
+  nextStep: OnboardingStep | null;
 }
 
 export interface PrivateEntry {

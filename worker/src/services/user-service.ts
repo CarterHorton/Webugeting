@@ -1,8 +1,23 @@
+import { DEFAULT_APPEARANCE, validateAppearance, type Appearance } from "../../../shared/appearance";
+import {
+  EMPTY_HUSTLE_PROFILE,
+  ONBOARDING_STEPS,
+  SKILLS,
+  nextStep,
+  suggestHustles,
+  validateInterestsStep,
+  validateMotivationStep,
+  validatePrivacyStep,
+  validateSkillsStep,
+  type HustleProfile,
+  type HustleSuggestion,
+  type OnboardingStep,
+} from "../../../shared/onboarding";
 import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
 import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
 import { isEntryDateLocked } from "../../../shared/time";
-import type { AdminUserSummary, Me, PrivateEntry, Suspension } from "../../../shared/types";
+import type { AdminUserSummary, Me, OnboardingSummary, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
@@ -29,6 +44,10 @@ export interface UserRecord {
   role?: Role;
   /** Set by a moderator; blocks sign-in and ends sessions until lifted. */
   suspended?: Suspension;
+  /** How the site looks for this user; missing means DEFAULT_APPEARANCE. */
+  appearance?: Appearance;
+  /** Missing on accounts created before onboarding existed ("legacy"). */
+  onboarding?: OnboardingState;
   privacy: PrivacySettings;
   joinedAt: number;
 }
@@ -95,6 +114,7 @@ export class UserService {
       ...(u.googleIndex ? { googleIndex: u.googleIndex } : {}),
       privacy: DEFAULT_PRIVACY,
       joinedAt: u.now,
+      onboarding: { completed: [], skipped: [], completedAt: null },
     };
     await this.store.put("profile", rec);
   }
@@ -109,10 +129,81 @@ export class UserService {
       emailOptIn: r.emailOptIn,
       hasPassword: r.passwordHash !== null,
       hasGoogle: r.googleLinked,
-      privacy: r.privacy,
+      privacy: sanitizePrivacy(r.privacy),
       joinedAt: r.joinedAt,
       role: r.role ?? "user",
+      appearance: r.appearance ?? DEFAULT_APPEARANCE,
+      onboarding: onboardingSummary(r.onboarding),
     };
+  }
+
+  // ----- onboarding (rules in shared/onboarding.ts, design in docs/ONBOARDING.md) -----
+
+  private async hustleProfile(): Promise<HustleProfile> {
+    return { ...EMPTY_HUSTLE_PROFILE, ...((await this.store.get<Partial<HustleProfile>>("hustle")) ?? {}) };
+  }
+
+  async onboardingView(): Promise<OnboardingView> {
+    const r = await this.record();
+    const profile = await this.hustleProfile();
+    const state = r.onboarding ?? { completed: [], skipped: [], completedAt: null };
+    return {
+      ...onboardingSummary(r.onboarding),
+      progress: { completed: state.completed, skipped: state.skipped },
+      profile,
+      appearance: r.appearance ?? DEFAULT_APPEARANCE,
+      privacy: sanitizePrivacy(r.privacy),
+      emailOptIn: r.emailOptIn,
+      suggestions: suggestHustles(profile),
+    };
+  }
+
+  /** Validates and saves one step's answers and marks the step done. Also used after onboarding. */
+  async saveOnboardingStep(step: OnboardingStep, body: unknown): Promise<OnboardingView> {
+    const r = await this.record();
+    const ok = <T>(res: { ok: true; value: T } | { ok: false; error: string }): T => {
+      if (!res.ok) throw badRequest(res.error);
+      return res.value;
+    };
+    if (step === "motivation" || step === "skills" || step === "interests") {
+      const patch =
+        step === "motivation" ? ok(validateMotivationStep(body)) : step === "skills" ? ok(validateSkillsStep(body)) : ok(validateInterestsStep(body));
+      await this.store.put("hustle", { ...(await this.hustleProfile()), ...patch });
+    } else if (step === "appearance") {
+      r.appearance = ok(validateAppearance(body));
+    } else if (step === "privacy") {
+      const v = ok(validatePrivacyStep(body));
+      r.privacy = v.privacy;
+      r.emailOptIn = v.emailOptIn;
+    }
+    const state = r.onboarding ?? { completed: [], skipped: [], completedAt: null };
+    r.onboarding = {
+      ...state,
+      completed: state.completed.includes(step) ? state.completed : [...state.completed, step],
+      skipped: state.skipped.filter((s) => s !== step),
+    };
+    await this.store.put("profile", r);
+    return this.onboardingView();
+  }
+
+  async skipOnboardingStep(step: OnboardingStep): Promise<OnboardingView> {
+    const r = await this.record();
+    const state = r.onboarding ?? { completed: [], skipped: [], completedAt: null };
+    if (!state.completed.includes(step) && !state.skipped.includes(step)) {
+      r.onboarding = { ...state, skipped: [...state.skipped, step] };
+      await this.store.put("profile", r);
+    }
+    return this.onboardingView();
+  }
+
+  /** Ends onboarding; steps never answered count as skipped. */
+  async finishOnboarding(now: number): Promise<OnboardingView> {
+    const r = await this.record();
+    const state = r.onboarding ?? { completed: [], skipped: [], completedAt: null };
+    const untouched = ONBOARDING_STEPS.filter((s) => !state.completed.includes(s) && !state.skipped.includes(s));
+    r.onboarding = { ...state, skipped: [...state.skipped, ...untouched], completedAt: state.completedAt ?? now };
+    await this.store.put("profile", r);
+    return this.onboardingView();
   }
 
   async updateProfile(patch: ProfilePatch): Promise<Me> {
@@ -363,6 +454,7 @@ export class UserService {
   async getPublicProfile(): Promise<PublicProfile> {
     const r = await this.record();
     const entries = await this.listEntries();
+    const hustle = await this.hustleProfile();
     const full = {
       username: r.username,
       displayName: r.displayName,
@@ -375,7 +467,36 @@ export class UserService {
         .filter((e) => e.note && e.shareNote)
         .slice(0, 10)
         .map((e) => ({ date: e.date, categoryId: e.categoryId, note: e.note, amountCents: e.amountCents })),
+      skills: [...hustle.skills.map(skillLabel), ...hustle.customSkills],
     };
-    return toPublicProfile(full, r.privacy);
+    return toPublicProfile(full, sanitizePrivacy(r.privacy));
   }
+}
+
+export interface OnboardingState {
+  completed: OnboardingStep[];
+  skipped: OnboardingStep[];
+  completedAt: number | null;
+}
+
+export type OnboardingView = OnboardingSummary & {
+  progress: { completed: OnboardingStep[]; skipped: OnboardingStep[] };
+  profile: HustleProfile;
+  appearance: Appearance;
+  privacy: PrivacySettings;
+  emailOptIn: boolean;
+  suggestions: HustleSuggestion[];
+};
+
+/** "legacy": the account predates onboarding, so the app offers it rather than starting it. */
+function onboardingSummary(state: OnboardingState | undefined): OnboardingSummary {
+  if (!state) return { status: "legacy", nextStep: "motivation" };
+  const next = nextStep(state);
+  if (state.completedAt !== null) return { status: "done", nextStep: null };
+  if (next === null) return { status: "done", nextStep: null };
+  return { status: state.completed.length + state.skipped.length === 0 ? "new" : "in-progress", nextStep: next };
+}
+
+function skillLabel(id: string): string {
+  return SKILLS.find((s) => s.id === id)?.label ?? id;
 }

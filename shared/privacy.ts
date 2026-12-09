@@ -46,6 +46,8 @@ export interface FullProfile {
   categories: CategoryTotal[];
   groups: { id: string; name: string }[];
   recentNotes: { date: string; categoryId: string; note: string; amountCents: number }[];
+  /** Skill labels (catalog and custom). */
+  skills: string[];
   joinedAt: number;
 }
 
@@ -58,6 +60,7 @@ export interface PublicProfile {
   categories?: CategoryTotal[];
   groups?: { id: string; name: string }[];
   recentNotes?: { date: string; categoryId: string; note: string; amountCents?: number }[];
+  skills?: string[];
 }
 
 /** The single place that decides which profile fields leave the server. */
@@ -68,6 +71,7 @@ export function toPublicProfile(full: FullProfile, s: PrivacySettings): PublicPr
   if (s.showTotalEarnings) p.totalCents = full.totalCents;
   if (s.showCategoryBreakdown) p.categories = full.categories;
   if (s.showGroups) p.groups = full.groups;
+  if (s.showSkills && full.skills.length) p.skills = full.skills;
   if (s.showRecentNotes) {
     p.recentNotes = full.recentNotes.map((n) =>
       s.showTotalEarnings
