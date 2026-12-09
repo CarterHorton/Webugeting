@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { isStaff, REASON_MIN, type Role } from "../../../shared/roles";
-import type { AdminUserSummary, AuditEntry, ChatMessage, Me } from "../../../shared/types";
+import { reportReasonLabel } from "../../../shared/reports";
+import type { AdminUserSummary, AuditEntry, ChatMessage, ChatReport, Me } from "../../../shared/types";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 
@@ -31,8 +32,8 @@ export function Admin() {
   if (!isStaff(me.role)) return <BecomeOwner />;
 
   const canAudit = me.role === "admin" || me.role === "owner";
-  const tabs = ["users", "staff", ...(canAudit ? ["audit"] : [])] as const;
-  const tab = (tabs as readonly string[]).includes(params.get("tab") ?? "") ? params.get("tab") : "users";
+  const tabs = ["reports", "users", "staff", ...(canAudit ? ["audit"] : [])] as const;
+  const tab = (tabs as readonly string[]).includes(params.get("tab") ?? "") ? params.get("tab") : "reports";
   const selected = params.get("user");
 
   return (
@@ -44,7 +45,7 @@ export function Admin() {
       <nav className="tabs" role="tablist">
         {tabs.map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setParams({ tab: t })}>
-            {t === "users" ? "Users" : t === "staff" ? "Staff" : "Audit log"}
+            {TAB_LABEL[t]}
           </button>
         ))}
       </nav>
@@ -58,6 +59,7 @@ export function Admin() {
           )}
         </div>
       )}
+      {tab === "reports" && <Reports onOpenUser={(id) => setParams({ tab: "users", user: id })} />}
       {tab === "staff" && <StaffList onSelect={(id) => setParams({ tab: "users", user: id })} />}
       {tab === "audit" && <AuditLog />}
     </section>
@@ -275,6 +277,90 @@ function UserPanel({ userId, me, onGone }: { userId: string; me: Me; onGone: () 
 }
 
 /** A button that opens a reason box (and optionally a type-to-confirm box) before acting. */
+const TAB_LABEL: Record<string, string> = { reports: "Reports", users: "Users", staff: "Staff", audit: "Audit log" };
+
+type ReportRow = ChatReport & { reportedRole: Role; canClose: boolean };
+
+/**
+ * Reports from the chat Report button, newest first. Everything users wrote is shown as plain
+ * text (React escapes it); links aren't made clickable. Reports about yourself aren't listed.
+ */
+function Reports({ onOpenUser }: { onOpenUser: (userId: string) => void }) {
+  const [which, setWhich] = useState<"open" | "closed">("open");
+  const [rows, setRows] = useState<ReportRow[] | null>(null);
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    setError("");
+    api<ReportRow[]>(`/admin/reports?status=${which}`).then(setRows, (e) => setError(errorText(e)));
+  }, [which]);
+  useEffect(load, [load]);
+
+  async function close(r: ReportRow, status: "resolved" | "dismissed", note: string) {
+    try {
+      await api(`/admin/reports/${r.id}/close`, { body: { status, note } });
+      load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  return (
+    <div className="stack">
+      <div className="segmented report-filter" role="radiogroup" aria-label="Which reports">
+        {(["open", "closed"] as const).map((w) => (
+          <label key={w} className={`segment${which === w ? " on" : ""}`}>
+            <input type="radio" className="sr-only" name="report-status" checked={which === w} onChange={() => setWhich(w)} />
+            {w === "open" ? "Open" : "Closed"}
+          </label>
+        ))}
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {rows && rows.length === 0 && <p className="muted">{which === "open" ? "No open reports." : "No closed reports yet."}</p>}
+      <ul className="plain report-list">
+        {rows?.map((r) => (
+          <li key={r.id} className="card report">
+            <div className="row spread">
+              <span className="badge upcoming">{reportReasonLabel(r.reason)}</span>
+              <time className="muted small" dateTime={new Date(r.createdAt).toISOString()}>{when(r.createdAt)}</time>
+            </div>
+            <p>
+              @{r.reporter.username} reported a message from{" "}
+              <button type="button" className="link" onClick={() => onOpenUser(r.reported.userId)}>
+                @{r.reported.username}
+              </button>
+              {r.reportedRole !== "user" && ` (${ROLE_LABEL[r.reportedRole]})`} in {r.where.kind === "dm" ? "a direct message" : <>the group chat “{r.where.groupName}”</>}.
+            </p>
+            <blockquote className="reported-text">{r.message.text}</blockquote>
+            <p className="muted small">Sent {when(r.message.sentAt)}. Don't open links from reports.</p>
+            {r.details && (
+              <>
+                <p className="small"><strong>What they added</strong></p>
+                <blockquote className="reported-text">{r.details}</blockquote>
+              </>
+            )}
+            {r.status === "open" ? (
+              r.canClose ? (
+                <div className="row">
+                  <ReasonAction label="Resolve" help="Say what you did, e.g. warned, suspended, removed the message." onSubmit={(note) => close(r, "resolved", note)} />
+                  <ReasonAction label="Dismiss" help="Say why no action is needed." onSubmit={(note) => close(r, "dismissed", note)} />
+                </div>
+              ) : (
+                <p className="muted small">@{r.reported.username} is {ROLE_LABEL[r.reportedRole].toLowerCase()} staff, so someone who outranks them has to handle this.</p>
+              )
+            ) : (
+              r.resolution && (
+                <p className="small">
+                  <strong>{r.status === "resolved" ? "Resolved" : "Dismissed"}</strong> by @{r.resolution.byUsername} on {when(r.resolution.at)}: {r.resolution.note}
+                </p>
+              )
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function ReasonAction({
   label,
   help,
