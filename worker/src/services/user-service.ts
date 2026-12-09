@@ -10,14 +10,13 @@ import {
   validatePrivacyStep,
   validateSkillsStep,
   type HustleProfile,
-  type HustleSuggestion,
   type OnboardingStep,
 } from "../../../shared/onboarding";
 import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
 import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
 import { isEntryDateLocked } from "../../../shared/time";
-import type { AdminUserSummary, Me, OnboardingSummary, PrivateEntry, Suspension } from "../../../shared/types";
+import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
@@ -479,14 +478,6 @@ export interface OnboardingState {
   completedAt: number | null;
 }
 
-export type OnboardingView = OnboardingSummary & {
-  progress: { completed: OnboardingStep[]; skipped: OnboardingStep[] };
-  profile: HustleProfile;
-  appearance: Appearance;
-  privacy: PrivacySettings;
-  emailOptIn: boolean;
-  suggestions: HustleSuggestion[];
-};
 
 /** "legacy": the account predates onboarding, so the app offers it rather than starting it. */
 function onboardingSummary(state: OnboardingState | undefined): OnboardingSummary {

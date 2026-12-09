@@ -258,3 +258,97 @@ ul.plain { list-style: none; padding: 0; margin: 0.5rem 0; display: flex; flex-d
 .reason-box { border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; }
 .review-messages li { padding: 0.35rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .audit li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+
+/* ----- kit pieces used by onboarding (and anywhere else) ----- */
+.faint { color: var(--text-faint); }
+.glow { color: var(--glow); }
+
+/* Filter chips (kit 03) */
+.chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+button.chip {
+  min-height: 36px; padding: 0 0.9rem; border-radius: 999px; font-size: 0.9rem; font-weight: 500;
+  background: transparent; color: var(--text-secondary) !important; border: 1px solid var(--border-strong);
+}
+button.chip.on { background: var(--text-primary); color: var(--surface-0) !important; border-color: var(--text-primary); font-weight: 600; }
+button.chip:disabled { opacity: 0.4; }
+
+/* Segmented control (kit 03), built from radios */
+.segmented { display: flex; background: var(--surface-0); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px; gap: 4px; }
+.segment {
+  flex: 1; display: flex !important; flex-direction: row !important; align-items: center; justify-content: center; text-align: center;
+  min-height: calc(var(--control) - 6px); border-radius: 7px; font-family: var(--font-mono); font-size: 0.82rem; font-weight: 500;
+  color: var(--text-secondary); cursor: pointer; padding: 0 0.4rem;
+}
+.segment.on { background: var(--primary); color: var(--on-primary); }
+.segment:has(:focus-visible), .choice:has(:focus-visible), .swatch:has(:focus-visible) { outline: 2px solid var(--glow); outline-offset: 2px; }
+.segmented-field { border: 0; padding: 0; gap: 0.5rem; }
+.segmented-field > legend, .chip-group > legend { font-weight: 500; padding: 0; margin-bottom: 0.5rem; }
+.chip-group { border: 0; padding: 0; }
+
+/* Selectable cards */
+.choices { border: 0; padding: 0; display: grid; gap: 0.6rem; }
+.choice {
+  display: flex; flex-direction: column; gap: 0.15rem; font-weight: 500; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.85rem 1rem 0.85rem 2.6rem; position: relative; background: var(--surface-0);
+}
+.choice::before {
+  content: ""; position: absolute; left: 1rem; top: 1.05rem; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--border-strong); box-sizing: border-box;
+}
+.choice.on { border-color: var(--primary); background: var(--tint); color: var(--tint-text); }
+.choice.on .muted { color: var(--tint-text); }
+.choice.on::before { border-color: var(--glow); background: radial-gradient(circle, var(--glow) 0 3px, transparent 3.5px); }
+
+/* Accent swatches */
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 0.5rem; }
+.swatch {
+  display: flex !important; flex-direction: row !important; align-items: center; gap: 0.55rem; cursor: pointer; font-weight: 500; font-size: 0.9rem;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.55rem 0.7rem; background: var(--surface-0);
+}
+.swatch.on { border-color: var(--glow); box-shadow: inset 0 0 0 1px var(--glow); }
+.dot { width: 18px; height: 18px; border-radius: 6px; flex-shrink: 0; }
+.dot[data-swatch="blue"] { background: linear-gradient(135deg, #0E5A75 50%, #5FC3DE 50%); }
+.dot[data-swatch="teal"] { background: linear-gradient(135deg, #0F5F55 50%, #5FD3C0 50%); }
+.dot[data-swatch="green"] { background: linear-gradient(135deg, #24602F 50%, #7AD08A 50%); }
+.dot[data-swatch="purple"] { background: linear-gradient(135deg, #4E3D94 50%, #B7A6F2 50%); }
+.dot[data-swatch="orange"] { background: linear-gradient(135deg, #8A4512 50%, #F2A566 50%); }
+.dot[data-swatch="pink"] { background: linear-gradient(135deg, #85234F 50%, #F28DB8 50%); }
+
+/* Amount input (kit 02) */
+.amount { display: flex; align-items: center; gap: 0.4rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-0); padding: 0 0.85rem; min-height: 52px; max-width: 260px; }
+.amount:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--glow) 18%, transparent); }
+.amount > span { font-family: var(--font-mono); color: var(--glow); font-size: 1.2rem; }
+.amount input { border: 0; background: transparent; box-shadow: none !important; font-family: var(--font-mono); font-size: 1.3rem; font-weight: 500; flex: 1; min-width: 0; padding: 0; }
+
+/* ----- onboarding ----- */
+.onboarding { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--gap); }
+.ob-head { display: flex; justify-content: space-between; align-items: center; }
+.ob-progress { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 0; margin: 0; }
+.ob-progress li { height: 6px; border-radius: 3px; background: var(--track); }
+.ob-progress li.done { background: var(--primary); }
+.ob-progress li.current { background: var(--glow); }
+.ob-card { display: flex; flex-direction: column; gap: 1.1rem; margin: 0; }
+.ob-card h1 { font-size: 1.6rem; margin: 0; outline: none; }
+.ob-intro { margin: -0.6rem 0 0; }
+.ob-actions { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; border-top: 1px solid var(--border); padding-top: 1rem; flex-wrap: wrap; }
+.ob-actions .row { align-items: center; }
+.ob-done { align-items: flex-start; }
+.ob-done p { margin: 0; }
+.suggestions { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.suggestions > li { margin: 0; padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.suggestions ul { margin: 0.2rem 0 0; padding-left: 1.1rem; font-size: 0.92rem; }
+.preview { display: flex; flex-direction: column; gap: 0.35rem; margin: 0; }
+.preview-amount { font-size: 1.8rem; font-weight: 700; letter-spacing: -0.04em; }
+.preview .bar-track { background: color-mix(in srgb, var(--surface-0) 70%, transparent); }
+
+/* Goal ring (kit 08) and the personalize card on the dashboard */
+.goal { display: flex; align-items: center; gap: 1.1rem; }
+.goal svg { flex-shrink: 0; }
+.goal-ring-track { stroke: var(--track); }
+.goal-ring-fill { stroke: var(--glow); }
+.goal-ring-text { fill: var(--text-primary); font-family: var(--font-mono); font-weight: 700; }
+.personalize { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.personalize h2 { margin-bottom: 0.25rem; }
+.personalize p { margin: 0; }
+.personalize .button { background: var(--primary); }
+.stat.goal { flex-direction: row; }

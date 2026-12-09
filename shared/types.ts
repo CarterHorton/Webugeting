@@ -1,5 +1,5 @@
 import type { Appearance } from "./appearance";
-import type { OnboardingStep } from "./onboarding";
+import type { HustleProfile, HustleSuggestion, OnboardingStep } from "./onboarding";
 import type { Role } from "./roles";
 import type { Category } from "./categories";
 import type { CategoryTotal, WeeklySnapshot } from "./leaderboard";
@@ -22,6 +22,16 @@ export interface Me {
   appearance: Appearance;
   onboarding: OnboardingSummary;
 }
+
+/** GET /api/me/onboarding, and what every onboarding write returns. */
+export type OnboardingView = OnboardingSummary & {
+  progress: { completed: OnboardingStep[]; skipped: OnboardingStep[] };
+  profile: HustleProfile;
+  appearance: Appearance;
+  privacy: PrivacySettings;
+  emailOptIn: boolean;
+  suggestions: HustleSuggestion[];
+};
 
 export interface OnboardingSummary {
   /** new: just signed up. in-progress: some steps answered. done: finished or skipped. legacy: account predates onboarding. */
