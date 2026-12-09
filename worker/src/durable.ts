@@ -1,3 +1,4 @@
+import type { OnboardingStep } from "../../shared/onboarding";
 import type { Role } from "../../shared/roles";
 import type { AuditEntry } from "../../shared/types";
 import { DurableObject } from "cloudflare:workers";
@@ -90,6 +91,10 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   }
   async setGoogleLinked(googleIndex: string) { return capture(async () => (await this.service()).setGoogleLinked(googleIndex)); }
   async isActive() { return capture(async () => (await this.service()).isActive()); }
+  async onboardingView() { return capture(async () => (await this.service()).onboardingView()); }
+  async saveOnboardingStep(step: OnboardingStep, body: unknown) { return capture(async () => (await this.service()).saveOnboardingStep(step, body)); }
+  async skipOnboardingStep(step: OnboardingStep) { return capture(async () => (await this.service()).skipOnboardingStep(step)); }
+  async finishOnboarding(now: number) { return capture(async () => (await this.service()).finishOnboarding(now)); }
   async role() { return capture(async () => (await this.service()).role()); }
   async setRole(role: Role) { return capture(async () => (await this.service()).setRole(role)); }
   async suspend(reason: string, byUserId: string, now: number) { return capture(async () => (await this.service()).suspend(reason, byUserId, now)); }

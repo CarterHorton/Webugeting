@@ -277,6 +277,32 @@ check("…and this one", (await e2("/me")).status === 401);
 r = await client()("/auth/login", { body: { identifier: `erin${s}`, password: pw } });
 check("signing in again still works", r.status === 200);
 
+// ----- onboarding -----
+const o = client();
+await o("/auth/register", { body: { username: `olive${s}`, email: `olive${s}@example.com`, password: pw } });
+r = await o("/me");
+check("new accounts start onboarding", r.data?.onboarding?.status === "new" && r.data.onboarding.nextStep === "motivation" && r.data.appearance?.theme === "system", JSON.stringify(r.data?.onboarding));
+r = await o("/me/onboarding/motivation", { method: "PUT", body: { motivation: "test-idea" } });
+check("save a step", r.status === 200 && r.data.nextStep === "skills" && r.data.status === "in-progress", JSON.stringify(r.data));
+r = await o("/me/onboarding/skills", { method: "PUT", body: { skills: ["baking", "not-a-skill"] } });
+check("invalid answers rejected", r.status === 400);
+r = await o("/me/onboarding/skills", { method: "PUT", body: { skills: ["baking", "marketing"], customSkills: ["Cake decorating"] } });
+check("skills saved", r.status === 200 && r.data.profile.customSkills[0] === "Cake decorating");
+r = await o("/me/onboarding/interests", { method: "PUT", body: { interests: ["food"], hoursPerWeek: "5-10", weeklyGoalCents: 20000 } });
+check("suggestions follow the answers", r.status === 200 && r.data.suggestions[0]?.categoryId === "food", JSON.stringify(r.data?.suggestions));
+r = await o("/me/onboarding/flying/skip", { body: {} });
+check("unknown step 404", r.status === 404);
+r = await o("/me/onboarding/appearance", { method: "PUT", body: { theme: "dark", accent: "teal", density: "compact", reduceMotion: false }, origin: "https://evil.example" });
+check("cross-site onboarding write blocked", r.status === 403);
+r = await o("/me/onboarding/appearance", { method: "PUT", body: { theme: "dark", accent: "teal", density: "compact", reduceMotion: false } });
+check("appearance saved to the account", r.status === 200 && (await o("/me")).data?.appearance?.accent === "teal");
+r = await o("/me/onboarding/privacy", { method: "PUT", body: { preset: "show-hustle" } });
+check("privacy preset saved", r.status === 200 && r.data.privacy.showSkills === true);
+r = await anon(`/users/olive${s}`);
+check("privacy preset applies to the public profile", r.data?.skills?.includes("Cake decorating") && r.data.totalCents === undefined, JSON.stringify(r.data));
+r = await o("/me/onboarding/finish", { body: {} });
+check("finish onboarding", r.status === 200 && r.data.status === "done" && r.data.progress.skipped.includes("suggestions"));
+
 // ----- admin dashboard -----
 const owner = client(await ensureOwner(BASE, ORIGIN));
 const f = client();

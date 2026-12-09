@@ -2,6 +2,7 @@ import { isDefaultCategory } from "../../shared/categories";
 import { validateEmail } from "../../shared/email";
 import { checkPassword } from "../../shared/password";
 import { toIsoDate } from "../../shared/time";
+import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
 import { canAct, canGrant, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
 import type { AuditEntry, PrivateEntry } from "../../shared/types";
 import { normalizeUsername, validateUsername } from "../../shared/username";
@@ -422,6 +423,35 @@ router.on("DELETE", "/api/me", async (ctx) => {
   }
   await unwrap(user.deleteAccount(s.userId, ctx.now));
   return json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } });
+});
+
+// ----- onboarding (docs/ONBOARDING.md) -----
+
+function onboardingStep(params: Params): OnboardingStep {
+  const step = params.step;
+  if (!isOnboardingStep(step)) throw new AppError(404, "Not found");
+  return step;
+}
+
+router.on("GET", "/api/me/onboarding", async (ctx) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).onboardingView()));
+});
+
+router.on("PUT", "/api/me/onboarding/:step", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const step = onboardingStep(params);
+  return json(await unwrap(userObj(ctx.env, s.userId).saveOnboardingStep(step, await readJson(ctx.request))));
+});
+
+router.on("POST", "/api/me/onboarding/:step/skip", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).skipOnboardingStep(onboardingStep(params))));
+});
+
+router.on("POST", "/api/me/onboarding/finish", async (ctx) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).finishOnboarding(ctx.now)));
 });
 
 router.on("GET", "/api/me/entries", async (ctx) => {

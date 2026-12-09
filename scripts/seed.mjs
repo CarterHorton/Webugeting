@@ -77,6 +77,25 @@ if (fresh) {
   await jordan.c("/dms/maya/messages", { text: "Posted in a neighborhood group, they reached out!" });
 }
 
+// Onboarding answers, so these accounts feel lived-in. priya is left "new" to try the flow.
+// Safe to repeat: saving the same answers again changes nothing.
+const ONBOARDING = {
+  maya: { motivation: "extra-money", skills: ["driving", "customer-service"], interests: ["delivery", "food"], hoursPerWeek: "5-10", weeklyGoalCents: 15000, accent: "orange", preset: "show-hustle" },
+  jordan: { motivation: "test-idea", skills: ["design", "writing", "marketing"], interests: ["freelance", "content"], hoursPerWeek: "10+", weeklyGoalCents: 40000, accent: "purple", preset: "open-book" },
+  sam: { motivation: "compete", skills: ["pets", "gardening"], interests: ["pet-care", "yard-work"], hoursPerWeek: "2-5", weeklyGoalCents: null, accent: "green", preset: "private" },
+};
+for (const [name, a] of Object.entries(ONBOARDING)) {
+  const c = people[name].c;
+  if ((await c("/me")).data?.onboarding?.status === "done") continue;
+  await c("/me/onboarding/motivation", { motivation: a.motivation }, "PUT");
+  await c("/me/onboarding/skills", { skills: a.skills, customSkills: [] }, "PUT");
+  await c("/me/onboarding/interests", { interests: a.interests, hoursPerWeek: a.hoursPerWeek, weeklyGoalCents: a.weeklyGoalCents }, "PUT");
+  await c("/me/onboarding/suggestions", {}, "PUT");
+  await c("/me/onboarding/appearance", { theme: "system", accent: a.accent, density: "comfortable", reduceMotion: false }, "PUT");
+  await c("/me/onboarding/privacy", { preset: a.preset }, "PUT");
+  await c("/me/onboarding/finish", {});
+}
+
 let ownerNote;
 try {
   await ensureOwner(BASE, ORIGIN);
@@ -92,5 +111,6 @@ Password (local demo accounts only): ${DEMO_PASSWORD}
 ${ownerNote}
 
 maya owns the "December Side Hustle Sprint" challenge; everyone is in it.
+maya, jordan and sam have finished onboarding; priya hasn't, so sign in as priya to try it.
 Friends: maya–jordan, maya–sam, jordan–priya. maya and jordan have a DM going.
 Reset-password emails print in the dev terminal instead of being sent.`);
