@@ -47,6 +47,15 @@ describe("UserService staff and suspension", () => {
   });
 });
 
+describe("display names", () => {
+  it("can't be made to look like staff", async () => {
+    const u = await user();
+    await expectAppError(u.updateProfile({ displayName: "WeBudgeting Support" }), 400);
+    await expectAppError(u.updateProfile({ displayName: "Alice ✓" }), 400);
+    expect((await u.updateProfile({ displayName: " Alice  A " })).displayName).toBe("Alice A");
+  });
+});
+
 describe("RegistryService staff, users and audit log", () => {
   it("the owner can be claimed exactly once", async () => {
     const r = new RegistryService((await makeStore()).store);

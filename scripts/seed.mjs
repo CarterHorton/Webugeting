@@ -107,8 +107,9 @@ const NEWCOMER = "riley";
 
 let ownerNote;
 try {
-  await ensureOwner(BASE, ORIGIN);
-  ownerNote = `Sign in as "${OWNER_USERNAME}" (same password) for the Admin dashboard: you're the app's owner.`;
+  const ownerCookie = await ensureOwner(BASE, ORIGIN);
+  const ownerName = (await (await fetch(`${BASE}/api/me`, { headers: { Cookie: ownerCookie } })).json()).username ?? OWNER_USERNAME;
+  ownerNote = `Sign in as "${ownerName}" (same password) for the Admin dashboard: you're the app's owner.`;
 } catch (e) {
   ownerNote = `No admin account: ${e instanceof Error ? e.message : e}`;
 }

@@ -5,7 +5,7 @@ import { toIsoDate } from "../../shared/time";
 import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
 import { canAct, canGrant, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
 import type { AuditEntry, PrivateEntry } from "../../shared/types";
-import { normalizeUsername, validateUsername } from "../../shared/username";
+import { normalizeUsername, validateNewUsername, validateUsername } from "../../shared/username";
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
 import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
 import { GoogleStrategy, LocalStrategy } from "./auth/strategies";
@@ -115,7 +115,7 @@ router.on("GET", "/api/health", async () => json({ ok: true }));
 
 router.on("POST", "/api/auth/register", async (ctx) => {
   const body = await readJson(ctx.request);
-  const username = validateUsername(String(body.username ?? ""));
+  const username = validateNewUsername(String(body.username ?? ""));
   if (!username.ok) throw badRequest(username.error);
   const email = validateEmail(String(body.email ?? ""));
   if (!email.ok) throw badRequest(email.error);
@@ -258,7 +258,7 @@ router.on("POST", "/api/auth/logout", async (ctx) =>
 );
 
 router.on("GET", "/api/auth/username-available", async (ctx) => {
-  const v = validateUsername(ctx.url.searchParams.get("username") ?? "");
+  const v = validateNewUsername(ctx.url.searchParams.get("username") ?? "");
   if (!v.ok) return json({ available: false, reason: v.error });
   return json({ available: await unwrap(registry(ctx.env).isUsernameAvailable(v.value)) });
 });
@@ -359,7 +359,7 @@ router.on("POST", "/api/auth/google/complete", async (ctx) => {
   if (!pending || pending.exp <= ctx.now) throw new AppError(400, "Your Google sign-in expired. Please try again.");
 
   const body = await readJson(ctx.request);
-  const username = validateUsername(String(body.username ?? ""));
+  const username = validateNewUsername(String(body.username ?? ""));
   if (!username.ok) throw badRequest(username.error);
   const claim = {
     userId: randomId(),

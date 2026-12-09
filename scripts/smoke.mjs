@@ -303,6 +303,14 @@ check("privacy preset applies to the public profile", r.data?.skills?.includes("
 r = await o("/me/onboarding/finish", { body: {} });
 check("finish onboarding", r.status === 200 && r.data.status === "done" && r.data.progress.skipped.includes("suggestions"));
 
+// ----- names that impersonate staff -----
+r = await anon("/auth/register", { body: { username: `adm1n${s}`, email: `adm1n${s}@example.com`, password: pw } });
+check("usernames that look like staff are refused", r.status === 400 && /staff/.test(r.data?.error ?? ""), JSON.stringify(r.data));
+r = await anon(`/auth/username-available?username=support_${s}`);
+check("availability check refuses staff lookalikes too", r.data?.available === false);
+r = await o("/me", { method: "PATCH", body: { displayName: "WeBudgeting Support" } });
+check("display names that look like staff are refused", r.status === 400, JSON.stringify(r.data));
+
 // ----- admin dashboard -----
 const owner = client(await ensureOwner(BASE, ORIGIN));
 const f = client();
