@@ -32,7 +32,7 @@ export function App() {
     <>
       <header className="topbar">
         <Link to="/" className="brand">
-          Hustle Board
+          WeBudgeting
         </Link>
         <nav>
           {me ? (

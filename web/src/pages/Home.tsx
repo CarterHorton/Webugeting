@@ -44,7 +44,7 @@ export function Home() {
         {failed && <p className="error">Couldn't load the global leaderboard.</p>}
         {stats && (
           <>
-            <CategoryBars data={stats.top} caption={`Across everyone on Hustle Board, last ${stats.windowDays} days`} />
+            <CategoryBars data={stats.top} caption={`Across everyone on WeBudgeting, last ${stats.windowDays} days`} />
             <p className="muted small">
               {stats.updatedAt ? `Updated ${new Date(stats.updatedAt).toLocaleString()} · refreshes daily` : "First update arrives at 09:00 UTC."}
             </p>

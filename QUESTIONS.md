@@ -118,9 +118,9 @@ Right now it counts **only entries shared with at least one group**, anonymously
 > Answer:
 
 ### A10. App name and domain
-I used **"Hustle Board"** as a placeholder name (repo: Webugeting). The production origin is set to `https://webugeting.pages.dev` in `worker/wrangler.toml`. What's the real name and domain?
+The name is **WeBudgeting** (decided 2026-12-09, with the component kit). The production origin is still `https://webugeting.pages.dev` in `worker/wrangler.toml`. What's the real domain?
 
-> Answer:
+> Answer: Name: WeBudgeting. Domain: still open.
 
 ### A11. Account deletion, data export, moderation
 - **Account deletion: built** (Settings → Delete account). Decisions are in B20–B24 below.

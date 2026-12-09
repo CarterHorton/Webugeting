@@ -71,7 +71,7 @@ export function weeklyLeaderEmail(to: string, groupName: string, groupUrl: strin
 const footer = "If you didn't ask for this, you can ignore this email. Your password won't change.";
 
 export function passwordResetEmail(to: string, username: string, resetUrl: string, minutes: number): EmailMessage {
-  const subject = "Reset your Hustle Board password";
+  const subject = "Reset your WeBudgeting password";
   const text = `Hi @${username},\n\nUse this link to choose a new password. It works once and expires in ${minutes} minutes:\n\n${resetUrl}\n\n${footer}`;
   const html =
     `<p>Hi @${escapeHtml(username)},</p><p>Use this link to choose a new password. It works once and expires in ${minutes} minutes:</p>` +
@@ -81,7 +81,7 @@ export function passwordResetEmail(to: string, username: string, resetUrl: strin
 
 /** Sent instead of a reset link when the account has no password (Google sign-in only). */
 export function googleOnlyResetEmail(to: string, username: string, loginUrl: string): EmailMessage {
-  const subject = "Signing in to Hustle Board";
+  const subject = "Signing in to WeBudgeting";
   const line = "Your account doesn't have a password: you sign in with Google.";
   const text = `Hi @${username},\n\n${line} Use "Continue with Google" here:\n\n${loginUrl}\n\n${footer}`;
   const html = `<p>Hi @${escapeHtml(username)},</p><p>${escapeHtml(line)}</p><p><a href="${escapeHtml(loginUrl)}">Continue with Google</a></p><p style="color:#666;font-size:12px">${escapeHtml(footer)}</p>`;
