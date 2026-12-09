@@ -175,13 +175,20 @@ export class UserService {
     await this.resets.consume(token, now);
     const r = await this.record();
     r.passwordHash = passwordHash;
-    r.sessionVersion = (r.sessionVersion ?? 0) + 1;
     await this.store.put("profile", r);
     await this.store.put("login", INITIAL_LOGIN_STATE);
-    return r.sessionVersion;
+    return this.revokeSessions();
   }
 
   // ----- sessions -----
+
+  /** Ends every existing session (every cookie issued so far). Returns the new version. */
+  async revokeSessions(): Promise<number> {
+    const r = await this.record();
+    r.sessionVersion = (r.sessionVersion ?? 0) + 1;
+    await this.store.put("profile", r);
+    return r.sessionVersion;
+  }
 
   /** Stamped into new session cookies. */
   async sessionVersion(): Promise<number> {

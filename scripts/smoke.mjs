@@ -264,6 +264,18 @@ check("username is free again", r.data?.available === true);
 r = await anon("/auth/register", { body: { username: `dave${s}`, email: `dave${s}@example.com`, password: pw } });
 check("email and username can be reused", r.status === 201, JSON.stringify(r.data));
 
+// ----- log out of all devices -----
+const e1 = client();
+const e2 = client();
+await e1("/auth/register", { body: { username: `erin${s}`, email: `erin${s}@example.com`, password: pw } });
+await e2("/auth/login", { body: { identifier: `erin${s}`, password: pw } });
+r = await e2("/auth/logout-everywhere", { body: {} });
+check("log out of all devices", r.status === 200);
+check("…ends the other device's session", (await e1("/me")).status === 401);
+check("…and this one", (await e2("/me")).status === 401);
+r = await client()("/auth/login", { body: { identifier: `erin${s}`, password: pw } });
+check("signing in again still works", r.status === 200);
+
 // ----- password reset (the link itself is covered by unit tests; email is logged locally) -----
 r = await anon("/auth/forgot-password", { body: { email: `carol${s}@example.com` } });
 const known = r;

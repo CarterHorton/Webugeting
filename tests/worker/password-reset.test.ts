@@ -47,6 +47,14 @@ describe("password reset", () => {
     expect(await u.sessionVersion()).toBe(after);
   });
 
+  it("log out of all devices revokes every session, including this one", async () => {
+    const { u } = await user();
+    const before = await u.sessionVersion();
+    await u.revokeSessions();
+    expect(await u.isSessionValid(before)).toBe(false);
+    expect(await u.sessionVersion()).toBe(before + 1);
+  });
+
   it("lists every live connection to close on reset", async () => {
     const { u } = await user();
     await u.addGroup({ id: "g1", name: "One" });

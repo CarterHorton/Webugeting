@@ -230,3 +230,33 @@ describe("a session ended elsewhere", () => {
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
   });
 });
+
+describe("log out of all devices", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("ends every session and goes to the sign-in page", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0 };
+    const calls: string[] = [];
+    let out = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? "GET"} ${url}`);
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/auth/logout-everywhere") return (out = true), reply({ ok: true });
+        if (url === "/api/me") return out ? reply({ error: "Please sign in" }, 401) : reply(me);
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Log out of all devices" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(calls).toContain("POST /api/auth/logout-everywhere");
+  });
+});

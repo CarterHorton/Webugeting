@@ -82,6 +82,7 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   }
   async setGoogleLinked(googleIndex: string) { return capture(async () => (await this.service()).setGoogleLinked(googleIndex)); }
   async isActive() { return capture(async () => (await this.service()).isActive()); }
+  async revokeSessions() { return capture(async () => (await this.service()).revokeSessions()); }
   async sessionVersion() { return capture(async () => (await this.service()).sessionVersion()); }
   async isSessionValid(version: number) { return capture(async () => (await this.service()).isSessionValid(version)); }
   async liveConnectionTargets() { return capture(async () => (await this.service()).liveConnectionTargets()); }

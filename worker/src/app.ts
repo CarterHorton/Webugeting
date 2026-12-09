@@ -243,6 +243,14 @@ async function disconnectEverywhere(env: Env, userId: string): Promise<void> {
   }
 }
 
+/** "Log out of all devices": every session ends, this one included. */
+router.on("POST", "/api/auth/logout-everywhere", async (ctx) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).revokeSessions());
+  ctx.waitUntil(disconnectEverywhere(ctx.env, s.userId));
+  return json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } });
+});
+
 router.on("POST", "/api/auth/logout", async (ctx) =>
   json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } }),
 );

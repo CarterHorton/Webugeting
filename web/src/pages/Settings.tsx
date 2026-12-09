@@ -69,8 +69,44 @@ export function Settings() {
       <p>
         Google: {me.hasGoogle ? "linked" : <a href="/api/auth/google?mode=link">Link Google account</a>}
       </p>
+      <LogOutEverywhere />
       <DeleteAccount me={me} />
     </section>
+  );
+}
+
+/** Ends every session on every device, this one included (e.g. after using a shared computer). */
+function LogOutEverywhere() {
+  const { setMe } = useAuth();
+  const navigate = useNavigate();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function run() {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/auth/logout-everywhere", { method: "POST", body: {} });
+      // Same transition as the navigation, so the sign-in guard doesn't redirect first.
+      startTransition(() => {
+        navigate("/login", { replace: true });
+        setMe(null);
+      });
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <h2>Devices</h2>
+      <p className="muted small">Signed in somewhere you shouldn't be, like a shared computer? This signs you out everywhere, including here.</p>
+      <button type="button" className="secondary" onClick={run} disabled={busy}>
+        {busy ? "Logging out…" : "Log out of all devices"}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }
 
