@@ -175,6 +175,22 @@ The kit is dark only, so I drew a **light theme in the same system** (Paper back
 
 > Answer:
 
+
+### A18. Who else is hidden or protected?
+Only the **owner** is hidden from username lookups (profile and friend requests); admins and moderators can still be found. Should admins be hidden too? Also, the staff-name check covers usernames and display names but not **group names** (someone could name a challenge "WeBudgeting Support"). Add it there too?
+
+> Answer:
+
+### A19. Moderating your own disputes
+A moderator can review and remove messages in a conversation **they're in** (for example one where they're being harassed). That's how it worked before; I kept it. Should their own cases go to another moderator instead? Related: reports about the **owner** can't be closed by anyone (nobody outranks them, and staff don't see reports about themselves).
+
+> Answer:
+
+### A20. Report emails
+Every moderator, admin and the owner gets an email for **every** report, whether or not they opted into emails. With many reports that's a lot of mail. Want a daily digest instead, an opt-out for staff, or only moderators (not admins/owner)? Also: staff can't yet remove a reported **group chat** message (only DMs), see A13.
+
+> Answer:
+
 ---
 
 ## Part B: Small decisions I made (change any you like)
@@ -209,6 +225,9 @@ The kit is dark only, so I drew a **light theme in the same system** (Paper back
 | B27 | **Reasons and audit log:** suspending, lifting, deleting, opening a conversation, and removing a message all need a reason (10–500 characters). Every staff action is logged with who, what, when and why, including each time a conversation is opened. Only admins and the owner can read the log. | `registry-service.ts` |
 | B28 | **Suspension:** signs the person out everywhere (closing open chats) and blocks sign-in with "This account has been suspended"; their data is kept and nothing is shown to others. Lasts until lifted. | `user-service.ts` |
 | B29 | **Admin deletion** is the same full purge as deleting your own account (B20–B23). Non-staff who visit `/api/admin/*` get "Not found", and the Admin link only shows for staff. | `worker/src/app.ts` |
+| B34 | **Staff-lookalike names:** refused for new usernames and display names (not existing ones); normalized for lookalikes and leetspeak; short words like "mod" only as whole words so "modern_mom" is fine. The local demo owner is now `casey`. | `shared/impersonation.ts` |
+| B35 | **Report reasons:** harassment or bullying, phishing or a scam, pretending to be staff or someone else, threats or hate, spam, something else (needs a few words). DMs offer "also block". The reported person isn't told who reported them. | `shared/reports.ts` |
+| B36 | **Reported text** is kept exactly as written (evidence), treated as plain text everywhere, with links defanged in emails. | `shared/reports.ts`, `worker/src/email.ts` |
 | B30 | **Onboarding steps:** what brings you here; skills (up to 10 from a 25-skill catalog in 6 groups, plus 3 of your own); interests, hours a week and an optional weekly goal; 3 suggested hustles; appearance; privacy. Nothing asked that isn't used. | `shared/onboarding.ts` |
 | B31 | **Privacy step:** three presets with equal weight (Private, Show my hustle, Open book) plus Customize; **Private is preselected**. Skills get their own switch, off by default. | `shared/onboarding.ts` |
 | B32 | **Appearance** is saved on the account (so it follows you between devices): theme system/light/dark (default: follow the device), 6 accent colors, comfortable/compact, reduce motion. | `shared/appearance.ts` |

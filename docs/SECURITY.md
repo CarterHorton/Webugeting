@@ -38,7 +38,17 @@ PCI-DSS is out of scope: there are no card or bank connections. The app still st
 - The owner is claimed once with the `ADMIN_BOOTSTRAP_TOKEN` secret (compared as SHA-256 digests in constant time), and only while no owner exists.
 - Reviewing a user's direct messages, removing a message, suspending, lifting a suspension and deleting all require a written reason, and every staff action is appended to an encrypted audit log in the registry Durable Object (admins and the owner can read it). Opening a conversation is logged every time.
 - Suspension revokes all sessions (session version bump), closes open WebSockets, and blocks issuing new sessions.
-- Known gap: no "Report" button yet, so review isn't limited to reported conversations (QUESTIONS.md A13). The audit log outlives account deletion (A14).
+- **Rank is preserved:** nobody below the owner can view, suspend, delete, review or change the owner, nobody can make another owner, and nobody can raise anyone to their own rank or above (`tests/shared/roles.test.ts`). Reviewing a DM conversation requires outranking **both** people in it, so a moderator can't read a user's chat with the owner or an admin.
+- **The owner can't be looked up:** their profile and friend requests by username answer "User not found", like a name that doesn't exist.
+- Known gap: review isn't limited to reported conversations (QUESTIONS.md A13). The audit log outlives account deletion (A14).
+
+## Impersonation and phishing
+- New usernames and display names can't look like staff (`shared/impersonation.ts`): words like admin, moderator, support, security, official, verified and webudgeting are refused anywhere in a name; short ones (mod, root, staff, owner, help, info, system, ceo) as whole words. Names are normalized first (case, accents, Cyrillic/Greek lookalikes, leetspeak such as 4dm1n, doubled letters). Display names also can't contain check marks or trademark symbols (fake badges). Existing names are kept.
+
+## Chat reports
+- Anyone can report a message from someone else in a DM or group chat they're in (`POST /api/reports`), with a reason. The server copies the message itself, so a report can't misquote anyone. One report per person per message; 10 reports an hour per person.
+- **XSS:** reported text is kept verbatim, because moderators need the real wording, and is treated as untrusted plain text everywhere. Invisible and bidirectional-override characters are stripped on the way in, since they're used to disguise links. The web app renders it only as React text: there is no `dangerouslySetInnerHTML` anywhere. The moderator email HTML-escapes every user-written field, puts no user text in the subject (no header injection), and defangs links (`hxxps://evil[.]example`, `javascript[:]`) so they can't be clicked. Tests feed `<script>` and `<img onerror>` payloads through each path.
+- Every moderator, admin and the owner is emailed about a new report, except anyone in it. Reports are stored encrypted in the registry. Staff don't see reports about themselves, only someone who outranks the reported person can close a report, and closing it (with a note) is audited.
 
 ## Google OAuth
 - The OAuth handshake uses the **Arctic** library (`GoogleStrategy` in `worker/src/auth/strategies.ts`).
@@ -69,4 +79,4 @@ SSL/TLS → Edge Certificates → **Minimum TLS Version: TLS 1.3**, and enable *
 - Direct messages are encrypted at rest like everything else (per-conversation AES-256-GCM key) and can only be sent between people who are friends on both sides. Blocking ends the friendship, so it immediately stops new messages, friend requests and challenge invites. The blocked person isn't told.
 
 ## Known gaps (see QUESTIONS.md)
-No email verification at sign-up yet. No data export. No chat moderation or reporting tools (blocking is per user). Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
+No email verification at sign-up yet. No data export. Group chat messages can be reported but not yet removed by staff. Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
