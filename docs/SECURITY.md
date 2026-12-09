@@ -15,6 +15,7 @@ PCI-DSS is out of scope: there are no card or bank connections. The app still st
 - Hashed in the **Worker** with PBKDF2-HMAC-SHA256, 100,000 iterations (the Workers maximum), 16-byte salt. The Durable Object only receives the hash.
 - Constant-time comparison. A dummy hash is computed for unknown users so response timing doesn't reveal which accounts exist. One generic error message for all failures.
 - 5 failed attempts lock the account for 15 minutes.
+- **Password reset:** single-use link, valid 30 minutes, newest link only. The user's DO stores just a SHA-256 hash of the token. The token sits in the URL `#fragment` (never sent to servers or in Referer) and the page strips it from the address bar. "Forgot password" replies the same for unknown emails and sends after responding, so neither content nor timing reveals accounts. At most 3 reset emails per account per hour. Every bad link (wrong, expired, used, unknown account) gets the same error. A reset clears any login lock.
 
 ## Emails
 - Stored encrypted inside the user's Durable Object. Lookups use an HMAC-SHA256 **blind index**, so the registry never sees the address.
@@ -54,4 +55,4 @@ SSL/TLS → Edge Certificates → **Minimum TLS Version: TLS 1.3**, and enable *
 - Direct messages are encrypted at rest like everything else (per-conversation AES-256-GCM key) and can only be sent between people who are friends on both sides. Blocking ends the friendship, so it immediately stops new messages, friend requests and challenge invites. The blocked person isn't told.
 
 ## Known gaps (see QUESTIONS.md)
-No password reset or email verification yet (both need an email provider). No server-side session revocation. No account deletion or export. No chat moderation or reporting tools (blocking is per user). Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
+No email verification at sign-up yet. No server-side session revocation: a password reset does not sign out sessions that are already open elsewhere. No account deletion or export. No chat moderation or reporting tools (blocking is per user). Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.

@@ -39,7 +39,7 @@ Deploys the API Worker first (including Durable Object migrations), then the Pag
    npx wrangler secret put SESSION_SECRET --config worker/wrangler.toml
    ```
    Generate values with `openssl rand -base64 32` (MASTER_KEY, exactly 32 bytes) and `openssl rand -base64 48` (SESSION_SECRET).
-   Optional: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`.
+   Optional: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `RESEND_API_KEY` (email setup: `docs/EMAIL.md`).
    **Back up MASTER_KEY somewhere safe.** Losing it makes all stored data unreadable.
 6. **Set `APP_ORIGIN`** in `worker/wrangler.toml` `[vars]` to your real site origin (no trailing slash).
 7. **Google sign-in** (optional): Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web). Authorized redirect URI: `https://<your-origin>/api/auth/google/callback`.

@@ -12,7 +12,7 @@ Side-hustle money-making challenges with friends. Someone creates a challenge gr
 - Shared TypeScript business rules used by both browser and Worker (`shared/`)
 - Vitest unit tests, a real-runtime end-to-end smoke test, ESLint, GitHub Actions
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md) and [docs/CI.md](docs/CI.md).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md) and [docs/CI.md](docs/CI.md). Email setup: [docs/EMAIL.md](docs/EMAIL.md).
 
 ## Getting started
 
@@ -55,7 +55,7 @@ worker/src/      API worker: app.ts (routes), auth/, crypto/, services/ (logic),
 functions/       Pages Function that forwards /api/* to the worker
 tests/           unit tests (shared/, worker/, web/)
 scripts/         smoke.mjs end-to-end test
-docs/            architecture, security, CI setup
+docs/            architecture, security, CI and email setup
 ```
 
 ## Working agreements

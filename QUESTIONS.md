@@ -75,7 +75,9 @@ Both are important before launch.
 > - **One unavoidable cost:** every reputable provider needs a domain you own to send from. Gmail/Outlook addresses get rejected by DMARC when sent through a third party. A domain is about $10/yr at Cloudflare Registrar (at-cost pricing) and would also give you the custom domain needed for TLS 1.3-only (A2).
 > - **Until you have a domain:** Resend's test sender only delivers to your own account email. That's enough to test the weekly email to yourself.
 >
-> **Still open:** do you want to buy a domain? Password reset and email verification get built once email can actually send.
+> **Decided:** you have carterbhorton.com. Email sends from `noreply@mail.carterbhorton.com` (a subdomain, so app mail never affects your main domain). Setup steps: `docs/EMAIL.md`.
+>
+> **Done:** password reset. **Not built yet:** email verification at sign-up.
 
 ### A6. Hosting shape: Pages plus a separate Worker
 Pages Functions can't *define* Durable Objects or cron triggers. So the app is:

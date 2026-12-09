@@ -11,14 +11,15 @@ workers_dev = false
 [vars]
 APP_ORIGIN = "https://webugeting.pages.dev"
 ENVIRONMENT = "production"
+# Sender for reset and leaderboard emails. Needs mail.carterbhorton.com verified in Resend (docs/EMAIL.md).
+EMAIL_FROM = "Hustle Board <noreply@mail.carterbhorton.com>"
 
 # Secrets (set with `wrangler secret put <NAME> --config worker/wrangler.toml`):
 #   MASTER_KEY            32 random bytes, base64   (openssl rand -base64 32)
 #   SESSION_SECRET        >= 32 random characters   (openssl rand -base64 48)
 #   GOOGLE_CLIENT_ID      optional, enables Google sign-in
 #   GOOGLE_CLIENT_SECRET  optional
-#   RESEND_API_KEY        optional, enables real email
-#   EMAIL_FROM            optional, e.g. "Hustle Board <noreply@yourdomain.com>"
+#   RESEND_API_KEY        enables real email (see docs/EMAIL.md)
 
 [triggers]
 # 09:00 UTC daily. Sunday runs publish the weekly leaderboard; every run
