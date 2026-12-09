@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { startTransition, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { DEFAULT_PRIVACY, type PrivacySettings } from "../../../shared/privacy";
 import type { Me } from "../../../shared/types";
@@ -90,8 +90,12 @@ export function DeleteAccount({ me }: { me: Me }) {
     setError("");
     try {
       await api("/me", { method: "DELETE", body: { confirm, password } });
-      setMe(null);
-      navigate("/?deleted=1", { replace: true });
+      // React Router navigates inside a transition. Signing out in the same transition makes both
+      // land together; otherwise this page's sign-in guard sees no user first and goes to /login.
+      startTransition(() => {
+        navigate("/?deleted=1", { replace: true });
+        setMe(null);
+      });
     } catch (err) {
       setError(errorText(err));
       setBusy(false);

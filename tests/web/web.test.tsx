@@ -14,6 +14,8 @@ import { vi } from "vitest";
 import type { Me } from "../../shared/types";
 import { AuthProvider } from "../../web/src/auth";
 import { DeleteAccount } from "../../web/src/pages/Settings";
+import { App } from "../../web/src/App";
+import { DEFAULT_PRIVACY } from "../../shared/privacy";
 
 afterEach(cleanup);
 
@@ -164,5 +166,37 @@ describe("DeleteAccount", () => {
   it("doesn't ask Google-only accounts for a password", () => {
     renderFor({ hasPassword: false });
     expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+});
+
+describe("deleting the account in the app", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lands on the home page with a notice, not the sign-in page", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0 };
+    let deleted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/me" && init?.method === "DELETE") return (deleted = true), reply({ ok: true });
+        if (url === "/api/me") return deleted ? reply({ error: "Please sign in" }, 401) : reply(me);
+        if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /delete my account/i }));
+    fireEvent.change(screen.getByLabelText(/to confirm/i), { target: { value: "alice" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByRole("button", { name: /permanently delete/i }));
+    expect(await screen.findByText("Your account has been deleted.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
   });
 });
