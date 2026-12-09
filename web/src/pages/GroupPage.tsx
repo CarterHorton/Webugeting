@@ -1,0 +1,265 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { categoryLabel, type Category } from "../../../shared/categories";
+import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
+import { formatCents } from "../../../shared/money";
+import type { GroupDetail, GroupEntry, GroupSummary } from "../../../shared/types";
+import { api, errorText } from "../api";
+import { useAuth } from "../auth";
+import { CategoryBars } from "../components/CategoryBars";
+import { Chat } from "../components/Chat";
+import { RankTable } from "../components/RankTable";
+import { categoryBreakdown, liveWeekStandings, localToday } from "../lib/stats";
+
+const TABS = ["leaderboard", "activity", "chat", "members"] as const;
+type Tab = (typeof TABS)[number];
+
+const valueLabel = (m: RankingMetric | undefined) => (m === "profit" ? "Profit" : "Earned");
+
+export function GroupPage() {
+  const { id = "" } = useParams();
+  const { me } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const tab = (TABS as readonly string[]).includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "leaderboard";
+  const [group, setGroup] = useState<GroupDetail | null>(null);
+  const [entries, setEntries] = useState<GroupEntry[]>([]);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setGroup(null);
+    Promise.all([api<GroupDetail>(`/groups/${id}`), api<GroupEntry[]>(`/groups/${id}/entries`)])
+      .then(([g, e]) => {
+        setGroup(g);
+        setEntries(e);
+      })
+      .catch((e) => setError(errorText(e)));
+  }, [id]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!group || !me) return <p className="muted">Loading…</p>;
+
+  return (
+    <>
+      <div className="row spread">
+        <div>
+          <h1>{group.name} <span className={`badge ${group.status}`}>{group.status}</span></h1>
+          <p className="muted">
+            {group.startDate} → {group.endDate} · {group.members.length} member{group.members.length === 1 ? "" : "s"} ·{" "}
+            {group.trackExpenses ? "ranked by profit (earned − spent)" : "ranked by money earned"}
+          </p>
+          {group.description && <p>{group.description}</p>}
+        </div>
+      </div>
+      <nav className="tabs" role="tablist">
+        {TABS.map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setParams({ tab: t })}>
+            {t[0]?.toUpperCase() + t.slice(1)}
+          </button>
+        ))}
+      </nav>
+      {tab === "leaderboard" && <LeaderboardTab group={group} entries={entries} myId={me.userId} />}
+      {tab === "activity" && <ActivityTab group={group} entries={entries} />}
+      {tab === "chat" && <Chat groupId={group.id} myUserId={me.userId} readOnly={group.status === "archived"} />}
+      {tab === "members" && <MembersTab group={group} setGroup={setGroup} myId={me.userId} hasEntries={entries.length > 0} />}
+    </>
+  );
+}
+
+function LeaderboardTab({ group, entries, myId }: { group: GroupDetail; entries: GroupEntry[]; myId: string }) {
+  const [data, setData] = useState<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null } | null>(null);
+  const [selected, setSelected] = useState(0);
+
+  useEffect(() => {
+    api<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null }>(`/groups/${group.id}/leaderboard`).then(setData, () => setData({ weeks: [], final: null }));
+  }, [group.id]);
+
+  const metric = metricFor(group.trackExpenses);
+  const live = liveWeekStandings(entries, group.members, localToday(), metric);
+  const snap = data?.weeks[selected];
+
+  return (
+    <div className="grid">
+      {data?.final && (
+        <section className="card highlight">
+          <h2>Final results</h2>
+          <RankTable rows={data.final.cumulative} highlightUserId={myId} caption="Total over the whole challenge" valueLabel={valueLabel(data.final.metric)} />
+        </section>
+      )}
+      <section className="card">
+        <h2>Official weekly leaderboard</h2>
+        {!data ? (
+          <p className="muted">Loading…</p>
+        ) : !snap ? (
+          <p className="muted">The first leaderboard publishes Sunday at 09:00 UTC.</p>
+        ) : (
+          <>
+            <label>
+              Week{" "}
+              <select value={selected} onChange={(e) => setSelected(Number(e.target.value))}>
+                {data.weeks.map((w, i) => (
+                  <option key={w.weekId} value={i}>{w.weekStart} – {w.weekEnd}</option>
+                ))}
+              </select>
+            </label>
+            <p>
+              {snap.leaders.length ? <>🏆 Leader: {snap.leaders.map((l) => `@${l.username}`).join(", ")}</> : "Nobody came out ahead that week."}
+            </p>
+            <RankTable rows={snap.weekly} highlightUserId={myId} caption="That week" valueLabel={valueLabel(snap.metric)} />
+            <RankTable rows={snap.cumulative} highlightUserId={myId} caption="Overall, through that week" valueLabel={valueLabel(snap.metric)} />
+            <CategoryBars data={snap.weeklyCategories} custom={group.customCategories} caption={`Top categories that week (${valueLabel(snap.metric).toLowerCase()})`} />
+          </>
+        )}
+      </section>
+      {group.status !== "archived" && (
+        <section className="card">
+          <h2>This week so far</h2>
+          <p className="muted small">Unofficial, from the activity feed. It becomes official Sunday at 09:00 UTC.</p>
+          <RankTable rows={live} highlightUserId={myId} caption="Week in progress" valueLabel={valueLabel(metric)} />
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ActivityTab({ group, entries }: { group: GroupDetail; entries: GroupEntry[] }) {
+  const metric = metricFor(group.trackExpenses);
+  return (
+    <div className="grid">
+      <section className="card">
+        <h2>Activity</h2>
+        {entries.length === 0 ? (
+          <p className="muted">No entries yet. Log your first earnings from the Dashboard.</p>
+        ) : (
+          <ul className="feed">
+            {entries.map((e) => (
+              <li key={e.id}>
+                <div>
+                  <Link to={`/u/${e.username}`}>@{e.username}</Link> earned <strong>{formatCents(e.amountCents)}</strong>
+                  {group.trackExpenses && (e.expenseCents ?? 0) > 0 && (
+                    <>, spent {formatCents(e.expenseCents ?? 0)} (profit <strong>{formatCents(e.amountCents - (e.expenseCents ?? 0))}</strong>)</>
+                  )}{" "}
+                  from {categoryLabel(e.categoryId, group.customCategories)}
+                  <span className="muted small"> · {e.date}</span>
+                </div>
+                {e.note && <blockquote>{e.note}</blockquote>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className="card">
+        <h2>Group {metric === "profit" ? "profit" : "earnings"} by category</h2>
+        <CategoryBars data={categoryBreakdown(scoredEntries(entries, metric))} custom={group.customCategories} />
+      </section>
+    </div>
+  );
+}
+
+function MembersTab({
+  group,
+  setGroup,
+  myId,
+  hasEntries,
+}: {
+  group: GroupDetail;
+  setGroup: (g: GroupDetail) => void;
+  myId: string;
+  hasEntries: boolean;
+}) {
+  const navigate = useNavigate();
+  const [label, setLabel] = useState("");
+  const [msg, setMsg] = useState("");
+  const isOwner = group.ownerId === myId;
+  const inviteUrl = group.inviteCode ? `${location.origin}/join/${group.inviteCode}` : "";
+
+  async function addCategory(e: FormEvent) {
+    e.preventDefault();
+    try {
+      const c = await api<Category>(`/groups/${group.id}/categories`, { body: { label } });
+      setGroup({ ...group, customCategories: [...group.customCategories, c] });
+      setLabel("");
+      setMsg("");
+    } catch (err) {
+      setMsg(errorText(err));
+    }
+  }
+
+  async function rotate() {
+    if (!confirm("Reset the invite link? The old link will stop working.")) return;
+    const r = await api<{ inviteCode: string }>(`/groups/${group.id}/invite`, { body: {} });
+    setGroup({ ...group, inviteCode: r.inviteCode });
+  }
+
+  async function toggleExpenses(on: boolean) {
+    try {
+      const s = await api<GroupSummary>(`/groups/${group.id}`, { method: "PATCH", body: { trackExpenses: on } });
+      setGroup({ ...group, trackExpenses: s.trackExpenses });
+      setMsg("");
+    } catch (err) {
+      setMsg(errorText(err));
+    }
+  }
+
+  async function leave() {
+    if (!confirm(`Leave "${group.name}"?`)) return;
+    try {
+      await api(`/groups/${group.id}/leave`, { body: {} });
+      navigate("/dashboard");
+    } catch (err) {
+      setMsg(errorText(err));
+    }
+  }
+
+  return (
+    <div className="grid">
+      <section className="card">
+        <h2>Members</h2>
+        <ul className="list">
+          {group.members.map((m) => (
+            <li key={m.userId}>
+              <Link to={`/u/${m.username}`}>@{m.username}</Link> {m.role === "owner" && <span className="badge">owner</span>}
+            </li>
+          ))}
+        </ul>
+        {isOwner && inviteUrl && group.status !== "archived" && (
+          <>
+            <h3>Invite friends</h3>
+            <div className="row">
+              <input readOnly value={inviteUrl} aria-label="Invite link" onFocus={(e) => e.target.select()} className="grow" />
+              <button onClick={() => navigator.clipboard.writeText(inviteUrl)}>Copy</button>
+            </div>
+            <button className="link" onClick={rotate}>Reset invite link</button>
+          </>
+        )}
+        {isOwner && group.status !== "archived" && (
+          <>
+            <h3>Scoring</h3>
+            <label className="check">
+              <input type="checkbox" checked={group.trackExpenses} disabled={hasEntries} onChange={(e) => toggleExpenses(e.target.checked)} />
+              Track expenses and rank by profit
+            </label>
+            {hasEntries && <p className="muted small">Locked because entries have been logged.</p>}
+          </>
+        )}
+        <p>
+          <button className="link danger" onClick={leave}>Leave group</button>
+        </p>
+        {msg && <p className="error">{msg}</p>}
+      </section>
+      <section className="card">
+        <h2>Group categories</h2>
+        {group.customCategories.length === 0 ? (
+          <p className="muted">Only the standard categories so far.</p>
+        ) : (
+          <ul className="list">{group.customCategories.map((c) => <li key={c.id}>{c.label}</li>)}</ul>
+        )}
+        {group.status !== "archived" && (
+          <form onSubmit={addCategory} className="row">
+            <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Snow shoveling" maxLength={32} aria-label="New category" className="grow" />
+            <button type="submit" disabled={label.trim().length < 2}>Add</button>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}

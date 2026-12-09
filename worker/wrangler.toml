@@ -1,0 +1,51 @@
+# API Worker: business logic (middle tier) + Durable Objects (storage tier) + daily cron.
+# Deploy with: npm run deploy:worker
+name = "webugeting-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Not publicly routed: the Pages project reaches it through a service binding.
+workers_dev = false
+
+[vars]
+APP_ORIGIN = "https://webugeting.pages.dev"
+ENVIRONMENT = "production"
+
+# Secrets (set with `wrangler secret put <NAME> --config worker/wrangler.toml`):
+#   MASTER_KEY            32 random bytes, base64   (openssl rand -base64 32)
+#   SESSION_SECRET        >= 32 random characters   (openssl rand -base64 48)
+#   GOOGLE_CLIENT_ID      optional, enables Google sign-in
+#   GOOGLE_CLIENT_SECRET  optional
+#   RESEND_API_KEY        optional, enables real email
+#   EMAIL_FROM            optional, e.g. "Hustle Board <noreply@yourdomain.com>"
+
+[triggers]
+# 09:00 UTC daily. Sunday runs publish the weekly leaderboard; every run
+# refreshes the global top-5 categories and archives ended groups.
+crons = ["0 9 * * *"]
+
+[[durable_objects.bindings]]
+name = "REGISTRY"
+class_name = "RegistryDO"
+
+[[durable_objects.bindings]]
+name = "USERS"
+class_name = "UserDO"
+
+[[durable_objects.bindings]]
+name = "GROUPS"
+class_name = "GroupDO"
+
+[[durable_objects.bindings]]
+name = "GLOBAL_STATS"
+class_name = "GlobalStatsDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RegistryDO", "UserDO", "GroupDO", "GlobalStatsDO"]
+
+[observability]
+enabled = true
+
+# Local development: values in worker/.dev.vars override [vars] (see .dev.vars.example).

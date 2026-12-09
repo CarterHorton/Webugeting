@@ -1,0 +1,172 @@
+// End-to-end smoke test against a running API worker (`npm run dev:worker`).
+// Exercises the real Workers runtime + Durable Objects: auth, CSRF, groups, invites,
+// entries, privacy, chat (REST + WebSocket), cron, lockout and logout.
+//
+// Usage:  SMOKE_BASE=http://localhost:8787 SMOKE_ORIGIN=http://localhost:5173 node scripts/smoke.mjs
+// SMOKE_ORIGIN must equal the worker's APP_ORIGIN (worker/.dev.vars); it defaults to SMOKE_BASE.
+const BASE = process.env.SMOKE_BASE ?? "http://localhost:8787";
+const ORIGIN = process.env.SMOKE_ORIGIN ?? BASE;
+const results = [];
+const check = (name, cond, extra = "") => results.push(`${cond ? "PASS" : "FAIL"} ${name}${!cond && extra ? " :: " + extra : ""}`);
+
+async function waitReady() {
+  for (let i = 0; i < 90; i++) {
+    try {
+      if ((await fetch(`${BASE}/api/health`)).ok) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  throw new Error(`API not reachable at ${BASE}`);
+}
+
+function client() {
+  let cookie = "";
+  const call = async (path, { method, body, origin = ORIGIN } = {}) => {
+    const headers = {};
+    if (cookie) headers.Cookie = cookie;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (origin) headers.Origin = origin;
+    const r = await fetch(`${BASE}/api${path}`, {
+      method: method ?? (body !== undefined ? "POST" : "GET"),
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      redirect: "manual",
+    });
+    const set = r.headers.get("set-cookie");
+    if (set) cookie = set.split(";")[0];
+    let data;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    return { status: r.status, data };
+  };
+  call.cookie = () => cookie;
+  return call;
+}
+
+await waitReady();
+const s = Math.random().toString(36).slice(2, 7);
+const pw = "Tr4il-Mix-Sunrise!";
+const a = client();
+const b = client();
+const anon = client();
+let r;
+
+r = await a("/auth/register", { body: { username: `alice${s}`, email: `alice${s}@example.com`, password: "weak" } });
+check("weak password rejected", r.status === 400 && r.data.details?.length > 0, JSON.stringify(r.data));
+r = await a("/auth/register", { body: { username: `alice${s}`, email: `alice${s}@example.com`, password: pw, emailOptIn: true } });
+check("register alice", r.status === 201 && r.data.username === `alice${s}`, JSON.stringify(r.data));
+r = await b("/auth/register", { body: { username: `ALICE${s}`, email: `other${s}@example.com`, password: pw } });
+check("username unique (case-insensitive)", r.status === 409);
+r = await b("/auth/register", { body: { username: `bob${s}`, email: `ALICE${s}@example.com`, password: pw } });
+check("email unique", r.status === 409);
+r = await b("/auth/register", { body: { username: `bob${s}`, email: `bob${s}@example.com`, password: pw } });
+check("register bob", r.status === 201);
+
+r = await a("/me", { method: "PATCH", body: { displayName: "x" }, origin: "https://evil.example" });
+check("cross-site request blocked", r.status === 403);
+r = await anon("/auth/login", { body: { identifier: `alice${s}@example.com`, password: pw } });
+check("login by email", r.status === 200);
+r = await anon("/auth/login", { body: { identifier: `@alice${s}`, password: "nope" } });
+check("wrong password 401", r.status === 401);
+
+const today = new Date().toISOString().slice(0, 10);
+r = await a("/groups", { body: { name: "Smoke Test Hustle", startDate: today, duration: { amount: 3, unit: "weeks" } } });
+check("create group", r.status === 201, JSON.stringify(r.data));
+const gid = r.data?.id;
+r = await a(`/groups/${gid}`);
+const code = r.data?.inviteCode;
+check("owner sees invite code", !!code);
+r = await b(`/groups/${gid}`);
+check("non-member gets 404", r.status === 404);
+r = await anon(`/invites/${code}`);
+check("invite preview", r.status === 200);
+r = await b(`/invites/${code}/join`, { body: {} });
+check("bob joins", r.status === 200 && r.data.memberCount === 2);
+r = await b(`/groups/${gid}`);
+check("member cannot see invite code", r.status === 200 && r.data.inviteCode === undefined);
+r = await a(`/groups/${gid}/categories`, { body: { label: "Snow Shoveling" } });
+check("custom category", r.status === 201);
+
+r = await a("/me/entries", { body: { amountCents: 4200, categoryId: "c-snow-shoveling", date: today, note: "3 driveways", groupIds: [gid] } });
+check("alice entry", r.status === 201 && r.data.entry.groupIds[0] === gid, JSON.stringify(r.data));
+const aliceEntry = r.data?.entry?.id;
+r = await b("/me/entries", { body: { amountCents: 9900, categoryId: "delivery", date: today, note: "secret", shareNote: false, groupIds: [gid] } });
+check("bob entry", r.status === 201);
+r = await b("/me/entries", { body: { amountCents: 100, categoryId: "delivery", date: today, groupIds: ["notmygroup1234"] } });
+check("entry to a group you're not in is rejected", r.status === 400);
+r = await a(`/groups/${gid}/entries`);
+check("group feed", r.status === 200 && r.data.length === 2);
+check("private note hidden from group", !r.data.some((e) => e.note === "secret"));
+
+r = await a(`/groups/${gid}/messages`, { body: { text: "Let's go team!" } });
+check("chat post", r.status === 201);
+r = await b(`/groups/${gid}/messages`);
+check("chat history", r.data?.[0]?.text === "Let's go team!");
+const wsResult = await new Promise((resolve) => {
+  const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/groups/${gid}/chat`, { headers: { Cookie: b.cookie(), Origin: ORIGIN } });
+  const t = setTimeout(() => resolve("timeout"), 5000);
+  ws.onopen = () => ws.send(JSON.stringify({ type: "send", text: "via websocket" }));
+  ws.onmessage = (ev) => {
+    clearTimeout(t);
+    ws.close();
+    resolve(String(ev.data));
+  };
+  ws.onerror = () => {
+    clearTimeout(t);
+    resolve("error");
+  };
+});
+check("websocket chat round trip", wsResult.includes("via websocket"), wsResult);
+
+r = await anon(`/users/alice${s}`);
+check("profile private by default", Object.keys(r.data ?? {}).sort().join() === "joinedAt,username", JSON.stringify(r.data));
+await a("/me", { method: "PATCH", body: { privacy: { showTotalEarnings: true, showRecentNotes: true } } });
+r = await anon(`/users/alice${s}`);
+check("profile shows opted-in fields", r.data?.totalCents === 4200 && r.data.recentNotes?.[0]?.note === "3 driveways");
+
+r = await a(`/me/entries/${aliceEntry}`, { method: "DELETE" });
+check("delete entry", r.status === 200);
+r = await b(`/groups/${gid}/entries`);
+check("delete propagates to group", r.data?.length === 1);
+
+r = await a("/groups", { body: { name: "Profit Push", startDate: today, duration: { amount: 2, unit: "weeks" }, trackExpenses: true } });
+check("create profit-ranked group", r.status === 201 && r.data.trackExpenses === true, JSON.stringify(r.data));
+const pgid = r.data?.id;
+r = await a(`/groups/${pgid}`, { method: "PATCH", body: { trackExpenses: false } });
+check("owner can change scoring before entries", r.status === 200 && r.data.trackExpenses === false);
+await a(`/groups/${pgid}`, { method: "PATCH", body: { trackExpenses: true } });
+r = await a("/me/entries", { body: { amountCents: 5000, expenseCents: 1200, categoryId: "reselling", date: today, groupIds: [pgid, gid] } });
+check("expense entry saved privately", r.status === 201 && r.data.entry.expenseCents === 1200, JSON.stringify(r.data));
+r = await a(`/groups/${pgid}/entries`);
+check("profit group sees expenses", r.data?.[0]?.expenseCents === 1200, JSON.stringify(r.data));
+r = await a(`/groups/${gid}/entries`);
+check("normal group never sees expenses", r.data?.every((e) => e.expenseCents === undefined), JSON.stringify(r.data));
+r = await a(`/groups/${pgid}`, { method: "PATCH", body: { trackExpenses: false } });
+check("scoring locked after first entry", r.status === 400);
+
+r = await a("/me/entries", { body: { amountCents: 77700, categoryId: "tutoring", date: today, groupIds: [] } });
+check("private-only entry", r.status === 201);
+
+const cron = await fetch(`${BASE}/__scheduled?cron=0+9+*+*+*`);
+check("cron trigger (needs --test-scheduled)", cron.ok);
+r = await anon("/global/top-categories");
+check("global top categories published", r.data?.updatedAt && r.data.top.length > 0, JSON.stringify(r.data));
+check("private-only entries stay out of global stats", !r.data?.top?.some((c) => c.categoryId === "tutoring"), JSON.stringify(r.data));
+
+for (let i = 0; i < 5; i++) await anon("/auth/login", { body: { identifier: `bob${s}`, password: "wrong" } });
+r = await anon("/auth/login", { body: { identifier: `bob${s}`, password: pw } });
+check("account locks after 5 failures", r.status === 429);
+
+await a("/auth/logout", { body: {} });
+r = await a("/me");
+check("logout ends session", r.status === 401);
+
+console.log(results.join("\n"));
+const failed = results.filter((x) => x.startsWith("FAIL")).length;
+console.log(failed ? `${failed} FAILED` : `ALL ${results.length} PASSED`);
+process.exit(failed ? 1 : 0);

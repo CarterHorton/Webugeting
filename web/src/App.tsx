@@ -1,0 +1,75 @@
+import type { ReactNode } from "react";
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "./auth";
+import { ChooseUsername } from "./pages/ChooseUsername";
+import { CreateGroup } from "./pages/CreateGroup";
+import { Dashboard } from "./pages/Dashboard";
+import { GroupPage } from "./pages/GroupPage";
+import { Home } from "./pages/Home";
+import { Join } from "./pages/Join";
+import { Login } from "./pages/Login";
+import { Profile } from "./pages/Profile";
+import { Register } from "./pages/Register";
+import { Settings } from "./pages/Settings";
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { me, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <p className="muted">Loading…</p>;
+  if (!me) return <Navigate to={`/login?next=${encodeURIComponent(location.pathname)}`} replace />;
+  return <>{children}</>;
+}
+
+export function App() {
+  const { me, logout } = useAuth();
+  const navigate = useNavigate();
+  return (
+    <>
+      <header className="topbar">
+        <Link to="/" className="brand">
+          Hustle Board
+        </Link>
+        <nav>
+          {me ? (
+            <>
+              <NavLink to="/dashboard">Dashboard</NavLink>
+              <NavLink to={`/u/${me.username}`}>@{me.username}</NavLink>
+              <NavLink to="/settings">Settings</NavLink>
+              <button
+                className="link"
+                onClick={async () => {
+                  await logout();
+                  navigate("/");
+                }}
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <>
+              <NavLink to="/login">Sign in</NavLink>
+              <NavLink to="/register" className="button">
+                Join free
+              </NavLink>
+            </>
+          )}
+        </nav>
+      </header>
+      <main>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/choose-username" element={<ChooseUsername />} />
+          <Route path="/join/:code" element={<Join />} />
+          <Route path="/u/:username" element={<Profile />} />
+          <Route path="/dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
+          <Route path="/groups/new" element={<RequireAuth><CreateGroup /></RequireAuth>} />
+          <Route path="/groups/:id" element={<RequireAuth><GroupPage /></RequireAuth>} />
+          <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
+          <Route path="*" element={<p>Page not found. <Link to="/">Go home</Link></p>} />
+        </Routes>
+      </main>
+    </>
+  );
+}

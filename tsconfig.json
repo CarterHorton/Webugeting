@@ -1,0 +1,11 @@
+{
+  // Tests, tooling config and (transitively) shared/ + the worker's runtime-agnostic code.
+  // The browser app and the Worker have their own configs: web/tsconfig.json, worker/tsconfig.json.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node"]
+  },
+  "include": ["tests", "shared", "vite.config.ts", "vitest.config.ts"]
+}

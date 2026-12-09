@@ -1,0 +1,49 @@
+# Architecture
+
+```
+ Browser (React SPA)                      Cloudflare
+ ───────────────────                      ─────────────────────────────────────────────────────────
+  web/src  ── HTTPS / WSS (TLS) ──►  Pages  ── dist/ (static React build)
+                                       │
+                                       └─ functions/api/[[path]].ts ── service binding ──►  Worker "webugeting-api"
+                                                                                              worker/src/app.ts  (routes, auth, validation)
+                                                                                              worker/src/index.ts (fetch + daily cron)
+                                                                                                    │ RPC / fetch (WebSocket)
+                                                                       ┌────────────────┬──────────┴───────┬─────────────────┐
+                                                                    RegistryDO        UserDO (1/user)   GroupDO (1/group)   GlobalStatsDO
+                                                                    usernames,        profile, private   members, shared     anonymous
+                                                                    email/google      entries, groups,   entries, weekly     category totals,
+                                                                    indexes, invites, login lockout      snapshots, chat     daily top 5
+                                                                    active groups                        (WebSocket hub)
+```
+
+## Tiers
+
+| Tier | What | Code |
+|---|---|---|
+| Presentation | React 19 + React Router SPA built by Vite, served by Cloudflare Pages | `web/` |
+| Middleware | One Cloudflare Worker: routing, sessions, auth strategies, input validation, orchestration across Durable Objects, cron | `worker/src/app.ts`, `worker/src/index.ts`, `functions/` |
+| Storage | Durable Objects (SQLite-backed), every value AES-256-GCM encrypted | `worker/src/durable.ts`, `worker/src/services/*` |
+
+Shared business rules (money, dates and weeks, rankings, validation, privacy filtering, password policy) live in **`shared/`**. The browser and the Worker import the *same* code, so the UI can validate and compute instantly while the Worker re-checks everything. The browser handles live password feedback, end-date preview, "this week so far" standings, and category breakdowns. The Worker does only what must be trusted.
+
+## Durable Objects
+
+| Object | Instances | Holds |
+|---|---|---|
+| `RegistryDO` | 1 (`"global"`) | username → userId, email blind index → userId, Google blind index → userId, invite code → groupId, list of groups the cron visits. Single-threaded, so uniqueness checks are atomic. |
+| `UserDO` | one per user | profile, encrypted email, password hash, privacy settings, login lockout state, the user's private copy of every entry, list of their groups |
+| `GroupDO` | one per challenge | metadata, members, custom categories, entries shared with the group, weekly snapshots and final results, chat messages, live chat WebSockets (Hibernation API) |
+| `GlobalStatsDO` | 1 | per-day, per-category totals (no user ids) and the published top 5 |
+
+DO classes in `worker/src/durable.ts` are thin adapters. All logic is in `worker/src/services/*.ts`, which talk to an `EncryptedStore` wrapper. Tests swap in an in-memory store (`tests/worker/helpers.ts`).
+
+## Key flows
+
+- **Log earnings:** browser → `POST /api/me/entries` → Worker validates → each selected `GroupDO.addEntry` (checks membership, dates, categories) → `UserDO.addEntry` (private copy, with the groups that accepted it) → `GlobalStatsDO.record` (only if shared with a group).
+- **Weekly leaderboard:** cron `0 9 * * *` → for each active group `GroupDO.tick(now)` publishes every week whose Sunday 09:00 UTC has passed (idempotent, catches up after missed runs) and archives ended groups → opted-in members get an email with the week's leader.
+- **Chat:** browser opens `wss://…/api/groups/:id/chat` → Worker checks the session and Origin → forwards the upgrade to `GroupDO` → messages are validated, rate-limited, encrypted, stored and broadcast.
+
+## Calendar rules
+
+A leaderboard week covers entry **dates** Sunday–Saturday and is published the following **Sunday at 09:00 UTC**. After that, entries for that week are locked. Entry dates come from the user's local calendar. The server allows one day of time-zone slack (see `shared/time.ts`, `shared/validation.ts`).

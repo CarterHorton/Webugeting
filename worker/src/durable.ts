@@ -1,0 +1,183 @@
+import { DurableObject } from "cloudflare:workers";
+import type { PrivacySettings } from "../../shared/privacy";
+import type { PrivateEntry } from "../../shared/types";
+import { deriveAesKey, importMasterKey } from "./crypto/keys";
+import { randomId } from "./crypto/encoding";
+import type { Env } from "./env";
+import { AppError, capture } from "./errors";
+import { EncryptedStore, type RawStorage } from "./storage/encrypted-store";
+import { GlobalStatsService } from "./services/global-stats-service";
+import { GroupService, type NewGroup, type UserRef } from "./services/group-service";
+import { RegistryService, type AccountClaim } from "./services/registry-service";
+import { UserService, type NewUser, type ProfilePatch } from "./services/user-service";
+
+/**
+ * Thin Durable Object adapters. All business logic lives in ./services so it can
+ * be unit-tested without the Workers runtime. Each object encrypts its storage
+ * with its own AES-256-GCM key derived from MASTER_KEY (see crypto/keys.ts).
+ *
+ * Methods return RpcResult envelopes (via `capture`) because RPC drops custom error fields.
+ */
+abstract class EncryptedDurableObject<S> extends DurableObject<Env> {
+  private svc?: Promise<S>;
+  protected abstract readonly namespace: string;
+  protected abstract build(store: EncryptedStore): S;
+
+  protected service(): Promise<S> {
+    this.svc ??= (async () => {
+      const master = await importMasterKey(this.env.MASTER_KEY);
+      const key = await deriveAesKey(master, `do:${this.namespace}:${this.ctx.id.toString()}`);
+      return this.build(new EncryptedStore(this.ctx.storage as unknown as RawStorage, key));
+    })();
+    return this.svc;
+  }
+}
+
+export class RegistryDO extends EncryptedDurableObject<RegistryService> {
+  protected readonly namespace = "registry";
+  protected build(store: EncryptedStore) {
+    return new RegistryService(store);
+  }
+  async claimAccount(c: AccountClaim) { return capture(async () => (await this.service()).claimAccount(c)); }
+  async releaseAccount(c: AccountClaim) { return capture(async () => (await this.service()).releaseAccount(c)); }
+  async isUsernameAvailable(u: string) { return capture(async () => (await this.service()).isUsernameAvailable(u)); }
+  async lookupUsername(u: string) { return capture(async () => (await this.service()).lookupUsername(u)); }
+  async lookupEmail(i: string) { return capture(async () => (await this.service()).lookupEmail(i)); }
+  async lookupGoogle(i: string) { return capture(async () => (await this.service()).lookupGoogle(i)); }
+  async linkGoogle(i: string, userId: string) { return capture(async () => (await this.service()).linkGoogle(i, userId)); }
+  async registerGroup(id: string, code: string) { return capture(async () => (await this.service()).registerGroup(id, code)); }
+  async listActiveGroups() { return capture(async () => (await this.service()).listActiveGroups()); }
+  async retireGroup(id: string) { return capture(async () => (await this.service()).retireGroup(id)); }
+  async setInvite(code: string, id: string) { return capture(async () => (await this.service()).setInvite(code, id)); }
+  async lookupInvite(code: string) { return capture(async () => (await this.service()).lookupInvite(code)); }
+  async deleteInvite(code: string) { return capture(async () => (await this.service()).deleteInvite(code)); }
+}
+
+export class UserDO extends EncryptedDurableObject<UserService> {
+  protected readonly namespace = "user";
+  protected build(store: EncryptedStore) {
+    return new UserService(store);
+  }
+  async create(u: NewUser) { return capture(async () => (await this.service()).create(u)); }
+  async getMe() { return capture(async () => (await this.service()).getMe()); }
+  async updateProfile(p: ProfilePatch) { return capture(async () => (await this.service()).updateProfile(p)); }
+  async getPasswordHash(now: number) { return capture(async () => (await this.service()).getPasswordHash(now)); }
+  async recordLoginResult(ok: boolean, now: number) { return capture(async () => (await this.service()).recordLoginResult(ok, now)); }
+  async setGoogleLinked() { return capture(async () => (await this.service()).setGoogleLinked()); }
+  async getNotificationEmail() { return capture(async () => (await this.service()).getNotificationEmail()); }
+  async addEntry(e: PrivateEntry) { return capture(async () => (await this.service()).addEntry(e)); }
+  async listEntries() { return capture(async () => (await this.service()).listEntries()); }
+  async deleteEntry(id: string, now: number) { return capture(async () => (await this.service()).deleteEntry(id, now)); }
+  async listGroups() { return capture(async () => (await this.service()).listGroups()); }
+  async addGroup(g: { id: string; name: string }) { return capture(async () => (await this.service()).addGroup(g)); }
+  async removeGroup(id: string) { return capture(async () => (await this.service()).removeGroup(id)); }
+  async getPublicProfile() { return capture(async () => (await this.service()).getPublicProfile()); }
+  async setPrivacy(p: PrivacySettings) { return capture(async () => (await this.service()).updateProfile({ privacy: p })); }
+}
+
+export class GlobalStatsDO extends EncryptedDurableObject<GlobalStatsService> {
+  protected readonly namespace = "global";
+  protected build(store: EncryptedStore) {
+    return new GlobalStatsService(store);
+  }
+  async record(cat: string, cents: number, date: string) { return capture(async () => (await this.service()).record(cat, cents, date)); }
+  async publish(now: number) { return capture(async () => (await this.service()).publish(now)); }
+  async get() { return capture(async () => (await this.service()).get()); }
+}
+
+interface SocketInfo {
+  userId: string;
+  username: string;
+}
+
+export class GroupDO extends EncryptedDurableObject<GroupService> {
+  protected readonly namespace = "group";
+  protected build(store: EncryptedStore) {
+    return new GroupService(store);
+  }
+  async create(g: NewGroup) { return capture(async () => (await this.service()).create(g)); }
+  async summary(now: number) { return capture(async () => (await this.service()).summary(now)); }
+  async detail(userId: string, now: number) { return capture(async () => (await this.service()).detail(userId, now)); }
+  async invitePreview(code: string, now: number) { return capture(async () => (await this.service()).invitePreview(code, now)); }
+  async join(u: UserRef, code: string, now: number) { return capture(async () => (await this.service()).join(u, code, now)); }
+  async leave(userId: string) {
+    return capture(async () => {
+      await (await this.service()).leave(userId);
+      // Someone who left must stop receiving the group's chat immediately.
+      for (const ws of this.ctx.getWebSockets(userId)) ws.close(4004, "Left group");
+    });
+  }
+  async rotateInvite(userId: string, code: string) { return capture(async () => (await this.service()).rotateInvite(userId, code)); }
+  async setTrackExpenses(userId: string, on: boolean, now: number) { return capture(async () => (await this.service()).setTrackExpenses(userId, on, now)); }
+  async addCategory(userId: string, label: string, now: number) { return capture(async () => (await this.service()).addCategory(userId, label, now)); }
+  async addEntry(u: UserRef, e: { id: string; createdAt: number } & Record<string, unknown>, now: number) {
+    return capture(async () => (await this.service()).addEntry(u, e, now));
+  }
+  async removeEntry(userId: string, id: string, now: number) { return capture(async () => (await this.service()).removeEntry(userId, id, now)); }
+  async listEntries(userId: string) { return capture(async () => (await this.service()).listEntries(userId)); }
+  async snapshots(userId: string) { return capture(async () => (await this.service()).snapshots(userId)); }
+  async tick(now: number) { return capture(async () => (await this.service()).tick(now)); }
+  async listMessages(userId: string, before: number | null, limit: number) {
+    return capture(async () => (await this.service()).listMessages(userId, before, limit));
+  }
+  async sendMessage(u: UserRef, text: string) {
+    return capture(async () => {
+      const msg = await (await this.service()).postMessage(u, text, randomId(), Date.now());
+      this.broadcast({ type: "message", message: msg });
+      return msg;
+    });
+  }
+
+  // ----- WebSocket chat (Hibernation API: idle sockets cost nothing) -----
+
+  override async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
+    // These headers are set by the API Worker after it authenticates the session;
+    // the Durable Object is not reachable from the internet directly.
+    const userId = request.headers.get("X-User-Id");
+    const username = request.headers.get("X-Username");
+    if (!userId || !username) return new Response("Unauthorized", { status: 401 });
+    if (!(await (await this.service()).isMember(userId))) return new Response("Not found", { status: 404 });
+
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    this.ctx.acceptWebSocket(server, [userId]);
+    server.serializeAttachment({ userId, username } satisfies SocketInfo);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    const info = ws.deserializeAttachment() as SocketInfo | null;
+    if (!info || typeof data !== "string" || data.length > 8_192) return;
+    let parsed: { type?: string; text?: unknown };
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (parsed.type !== "send") return;
+    try {
+      const msg = await (await this.service()).postMessage(info, parsed.text, randomId(), Date.now());
+      this.broadcast({ type: "message", message: msg });
+    } catch (e) {
+      const error = e instanceof AppError ? e.message : "Message failed";
+      ws.send(JSON.stringify({ type: "error", error }));
+      if (e instanceof AppError && e.status === 404) ws.close(4004, "Not a member");
+    }
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    ws.close(code === 1005 ? 1000 : code, "closing");
+  }
+
+  private broadcast(payload: unknown): void {
+    const text = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(text);
+      } catch {
+        // Socket already closed; the runtime will clean it up.
+      }
+    }
+  }
+}

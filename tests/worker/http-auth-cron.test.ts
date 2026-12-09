@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildWeeklySnapshot } from "../../shared/leaderboard";
+import { createSessionCookie, readSession } from "../../worker/src/auth/session";
+import { GoogleStrategy, LocalStrategy } from "../../worker/src/auth/strategies";
+import { hashPassword } from "../../worker/src/crypto/password";
+import { runDaily, type CronDeps } from "../../worker/src/cron";
+import { weeklyLeaderEmail } from "../../worker/src/email";
+import { assertSameOrigin, parseCookies, serializeCookie } from "../../worker/src/http";
+import { Router } from "../../worker/src/router";
+
+const SECRET = "s".repeat(40);
+
+describe("Router", () => {
+  const r = new Router<null>()
+    .on("GET", "/api/groups/:id", async () => new Response("get"))
+    .on("POST", "/api/groups", async () => new Response("post"));
+
+  it("matches params and distinguishes 404 from 405", () => {
+    const m = r.match("GET", "/api/groups/abc%20d");
+    expect(m && m !== "method-not-allowed" && m.params).toEqual({ id: "abc d" });
+    expect(r.match("DELETE", "/api/groups/abc")).toBe("method-not-allowed");
+    expect(r.match("GET", "/api/nope")).toBeNull();
+    expect(r.match("GET", "/api/groups/%E0%A4%A")).toBeNull();
+  });
+});
+
+describe("cookies + CSRF", () => {
+  it("serializes secure, httpOnly, lax cookies", () => {
+    const c = serializeCookie("a", "b c", { maxAgeSeconds: 10 });
+    expect(c).toBe("a=b%20c; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=10");
+    expect(parseCookies("a=b%20c; x=1")).toEqual({ a: "b c", x: "1" });
+  });
+
+  it("blocks cross-origin state changes but allows reads", () => {
+    const app = "https://app.example";
+    expect(() => assertSameOrigin(new Request("https://x/api", { method: "GET" }), app)).not.toThrow();
+    expect(() => assertSameOrigin(new Request("https://x/api", { method: "POST", headers: { Origin: app } }), app)).not.toThrow();
+    expect(() => assertSameOrigin(new Request("https://x/api", { method: "POST", headers: { Origin: "https://evil.example" } }), app)).toThrow();
+    expect(() => assertSameOrigin(new Request("https://x/api", { method: "POST" }), app)).toThrow();
+  });
+});
+
+describe("sessions", () => {
+  it("round-trips through the cookie and expires", async () => {
+    const cookie = await createSessionCookie(SECRET, { userId: "u1", username: "alice" }, 1000, true);
+    const req = new Request("https://x/", { headers: { Cookie: cookie.split(";")[0]! } });
+    expect(await readSession(req, SECRET, 2000)).toEqual({ userId: "u1", username: "alice" });
+    expect(await readSession(req, SECRET, 1000 + 8 * 24 * 3_600_000)).toBeNull();
+    expect(await readSession(req, "t".repeat(40), 2000)).toBeNull();
+  });
+});
+
+describe("LocalStrategy", () => {
+  async function strategy(hash: string | null, record = vi.fn(async () => {})) {
+    return {
+      record,
+      s: new LocalStrategy({
+        findUserId: async (id) => (id === "alice" ? "u1" : undefined),
+        getPasswordHash: async () => hash,
+        recordResult: record,
+        getUsername: async () => "alice",
+      }),
+    };
+  }
+
+  it("succeeds with the right password and records the result", async () => {
+    const { s, record } = await strategy(await hashPassword("Correct-Horse-9", 1000));
+    expect(await s.authenticate({ identifier: "alice", password: "Correct-Horse-9" }, 1)).toEqual({ kind: "success", userId: "u1", username: "alice" });
+    expect(record).toHaveBeenCalledWith("u1", true, 1);
+  });
+
+  it("uses one generic message for unknown users and wrong passwords", async () => {
+    const { s, record } = await strategy(await hashPassword("Correct-Horse-9", 1000));
+    const wrong = await s.authenticate({ identifier: "alice", password: "nope" }, 1);
+    const unknown = await s.authenticate({ identifier: "mallory", password: "nope" }, 1);
+    expect(wrong).toEqual(unknown);
+    expect(record).toHaveBeenCalledWith("u1", false, 1);
+  });
+
+  it("refuses password login for Google-only accounts", async () => {
+    const { s } = await strategy(null);
+    expect((await s.authenticate({ identifier: "alice", password: "anything" }, 1)).kind).toBe("fail");
+  });
+});
+
+describe("GoogleStrategy (Arctic)", () => {
+  const cfg = { clientId: "cid", clientSecret: "csecret", redirectUri: "https://app/api/auth/google/callback" };
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const idToken = (claims: object) => `${b64({ alg: "RS256" })}.${b64(claims)}.sig`;
+  const goodClaims = { iss: "https://accounts.google.com", aud: "cid", sub: "123", email: "a@b.co", email_verified: true };
+
+  function stubTokenEndpoint(body: object, status = 200) {
+    const fetchMock = vi.fn(async (_req: Request) => Response.json(body, { status }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("builds a Google authorization URL with state, PKCE and the openid+email scopes", () => {
+    const { url, state, codeVerifier } = new GoogleStrategy(cfg).begin();
+    const u = new URL(url);
+    expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(u.searchParams.get("state")).toBe(state);
+    expect(u.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(u.searchParams.get("scope")).toBe("openid email");
+    expect(u.searchParams.get("redirect_uri")).toBe(cfg.redirectUri);
+    expect(u.searchParams.get("prompt")).toBe("select_account");
+    expect(codeVerifier.length).toBeGreaterThan(40);
+  });
+
+  it("exchanges the code with the PKCE verifier and reads the ID token", async () => {
+    const fetchMock = stubTokenEndpoint({ access_token: "at", token_type: "Bearer", id_token: idToken(goodClaims) });
+    expect(await new GoogleStrategy(cfg).profile("the-code", "the-verifier")).toEqual({ sub: "123", email: "a@b.co", emailVerified: true });
+    const req = fetchMock.mock.calls[0]![0];
+    expect(req.url).toBe("https://oauth2.googleapis.com/token");
+    const form = new URLSearchParams(await req.text());
+    expect(form.get("code")).toBe("the-code");
+    expect(form.get("code_verifier")).toBe("the-verifier");
+  });
+
+  it("rejects ID tokens minted for another app or by another issuer", async () => {
+    stubTokenEndpoint({ access_token: "at", token_type: "Bearer", id_token: idToken({ ...goodClaims, aud: "someone-else" }) });
+    await expect(new GoogleStrategy(cfg).profile("c", "v")).rejects.toThrow(/different app/);
+    stubTokenEndpoint({ access_token: "at", token_type: "Bearer", id_token: idToken({ ...goodClaims, iss: "https://evil.example" }) });
+    await expect(new GoogleStrategy(cfg).profile("c", "v")).rejects.toThrow(/issuer/);
+  });
+
+  it("fails closed when Google rejects the code", async () => {
+    stubTokenEndpoint({ error: "invalid_grant" }, 400);
+    await expect(new GoogleStrategy(cfg).profile("c", "v")).rejects.toThrow();
+  });
+});
+
+describe("weekly email", () => {
+  const members = [{ userId: "u1", username: "alice" }, { userId: "u2", username: "bob" }];
+
+  it("announces the leader and escapes HTML", () => {
+    const snap = buildWeeklySnapshot("2026-12-06", members, [{ userId: "u2", amountCents: 1234, categoryId: "other", date: "2026-12-07" }], 1);
+    const m = weeklyLeaderEmail("x@y.co", "<Hustlers>", "https://app/groups/g1", snap);
+    expect(m.text).toContain("@bob took the lead with $12.34");
+    expect(m.html).not.toContain("<Hustlers>");
+    expect(m.subject).toBe("<Hustlers>: week of 2026-12-06 results");
+  });
+
+  it("says 'in profit' for groups ranked by profit", () => {
+    const snap = buildWeeklySnapshot("2026-12-06", members, [{ userId: "u2", amountCents: 1000, expenseCents: 400, categoryId: "other", date: "2026-12-07" }], 1, false, "profit");
+    expect(weeklyLeaderEmail("x@y.co", "G", "u", snap).text).toContain("@bob took the lead with $6.00 in profit");
+  });
+
+  it("handles a week with no earnings", () => {
+    const snap = buildWeeklySnapshot("2026-12-06", members, [], 1);
+    expect(weeklyLeaderEmail("x@y.co", "G", "u", snap).text).toContain("Nobody logged earnings");
+  });
+});
+
+describe("runDaily", () => {
+  function deps(overrides: Partial<CronDeps> = {}): CronDeps & { sent: string[] } {
+    const sent: string[] = [];
+    const snap = buildWeeklySnapshot("2026-12-06", [{ userId: "u1", username: "alice" }], [], 1);
+    return {
+      sent,
+      publishGlobal: async () => {},
+      listActiveGroups: async () => ["g1", "g2"],
+      tickGroup: async (id) => ({ name: id, published: id === "g1" ? snap : null, memberIds: ["u1", "u2"], done: id === "g2" }),
+      retireGroup: async () => {},
+      getNotificationEmail: async (u) => (u === "u1" ? { email: "a@x.co", username: "alice" } : null),
+      sendEmail: async (m) => void sent.push(m.to),
+      groupUrl: (id) => `https://app/groups/${id}`,
+      ...overrides,
+    };
+  }
+
+  it("emails opted-in members of groups with a new snapshot and retires finished groups", async () => {
+    const d = deps();
+    const r = await runDaily(d, 1);
+    expect(d.sent).toEqual(["a@x.co"]);
+    expect(r).toMatchObject({ groupsTicked: 2, snapshotsPublished: 1, emailsSent: 1, groupsRetired: 1, errors: [] });
+  });
+
+  it("keeps going when one group or the global job fails", async () => {
+    const d = deps({
+      publishGlobal: async () => {
+        throw new Error("boom");
+      },
+      tickGroup: async (id) => {
+        if (id === "g1") throw new Error("bad group");
+        return { name: id, published: null, memberIds: [], done: false };
+      },
+    });
+    const r = await runDaily(d, 1);
+    expect(r.groupsTicked).toBe(1);
+    expect(r.errors).toHaveLength(2);
+  });
+});

@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { GroupDetail } from "../../shared/types";
+import { EntryForm } from "../../web/src/pages/Dashboard";
+import { afterEach, describe, expect, it } from "vitest";
+import { CategoryBars } from "../../web/src/components/CategoryBars";
+import { PasswordChecklist } from "../../web/src/components/PasswordChecklist";
+import { liveWeekStandings, localToday, percentOf } from "../../web/src/lib/stats";
+import { safeNext } from "../../web/src/pages/Login";
+
+afterEach(cleanup);
+
+describe("client-side stats", () => {
+  const members = [
+    { userId: "u1", username: "alice", role: "owner" as const, joinedAt: 0 },
+    { userId: "u2", username: "bob", role: "member" as const, joinedAt: 0 },
+  ];
+
+  it("ranks only the current week for the live board", () => {
+    const entries = [
+      { id: "1", userId: "u1", username: "alice", amountCents: 900, categoryId: "other", date: "2026-12-05", createdAt: 0 },
+      { id: "2", userId: "u2", username: "bob", amountCents: 100, categoryId: "other", date: "2026-12-07", createdAt: 0 },
+    ];
+    const rows = liveWeekStandings(entries, members, "2026-12-08");
+    expect(rows.map((r) => [r.username, r.totalCents])).toEqual([["bob", 100], ["alice", 0]]);
+  });
+
+  it("scores the live board by profit when the group tracks expenses", () => {
+    const entries = [
+      { id: "1", userId: "u1", username: "alice", amountCents: 900, expenseCents: 800, categoryId: "other", date: "2026-12-07", createdAt: 0 },
+      { id: "2", userId: "u2", username: "bob", amountCents: 500, categoryId: "other", date: "2026-12-07", createdAt: 0 },
+    ];
+    expect(liveWeekStandings(entries, members, "2026-12-08")[0]?.username).toBe("alice");
+    expect(liveWeekStandings(entries, members, "2026-12-08", "profit").map((r) => [r.username, r.totalCents])).toEqual([["bob", 500], ["alice", 100]]);
+  });
+
+  it("formats the local date and percentages", () => {
+    expect(localToday(new Date(2026, 0, 5, 23, 30))).toBe("2026-01-05");
+    expect(percentOf(1, 3)).toBe(33.3);
+    expect(percentOf(1, 0)).toBe(0);
+  });
+});
+
+describe("safeNext", () => {
+  it("only allows in-app paths", () => {
+    expect(safeNext("/groups/abc")).toBe("/groups/abc");
+    expect(safeNext("//evil.example")).toBe("/dashboard");
+    expect(safeNext("https://evil.example")).toBe("/dashboard");
+    expect(safeNext(null)).toBe("/dashboard");
+  });
+});
+
+describe("CategoryBars", () => {
+  it("prints every value as text, with labels and shares", () => {
+    render(<CategoryBars data={[{ categoryId: "delivery", totalCents: 7500 }, { categoryId: "food", totalCents: 2500 }]} />);
+    expect(screen.getByText("Delivery & Rideshare")).toBeTruthy();
+    expect(screen.getByText(/\$75\.00/)).toBeTruthy();
+    expect(screen.getByText("75%")).toBeTruthy();
+  });
+
+  it("can hide amounts but keep shares (privacy)", () => {
+    render(<CategoryBars data={[{ categoryId: "food", totalCents: 2500 }]} showAmounts={false} />);
+    expect(screen.queryByText(/\$25\.00/)).toBeNull();
+    expect(screen.getByText("100%")).toBeTruthy();
+  });
+
+  it("shows an empty state", () => {
+    render(<CategoryBars data={[]} />);
+    expect(screen.getByText(/No earnings/)).toBeTruthy();
+  });
+});
+
+describe("PasswordChecklist", () => {
+  it("marks met rules", () => {
+    const { container } = render(<PasswordChecklist password="abcdefghijkL" username="" email="" />);
+    expect(container.querySelectorAll("li.met")).toHaveLength(3);
+  });
+});
+
+describe("EntryForm expenses", () => {
+  const group = (trackExpenses: boolean): GroupDetail => ({
+    id: "g1", name: "G", description: "", status: "active", startDate: "2026-12-01", endDate: "2026-12-29",
+    memberCount: 1, trackExpenses, ownerId: "u1", members: [], customCategories: [],
+  } as unknown as GroupDetail);
+
+  it("only asks for expenses when a selected group tracks them", () => {
+    const { unmount } = render(<EntryForm groups={[group(false)]} onSaved={() => {}} />);
+    expect(screen.queryByLabelText(/^Spent/)).toBeNull();
+    unmount();
+    render(<EntryForm groups={[group(true)]} onSaved={() => {}} />);
+    expect(screen.getByLabelText(/^Spent/)).toBeTruthy();
+  });
+
+  it("lets a supplies-only day ($0 earned, some spent) pass browser validation", () => {
+    render(<EntryForm groups={[group(true)]} onSaved={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/^Spent/), { target: { value: "15" } });
+    const form = screen.getByRole("button", { name: "Log it" }).closest("form")!;
+    expect(form.checkValidity()).toBe(true);
+  });
+});

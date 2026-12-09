@@ -1,0 +1,145 @@
+# Questions for Carter
+
+Answer inline (just type under each question) and I'll pick it up next session.
+
+- **Part A** is decisions that shape big parts of the app. I either left them unbuilt or built the most reversible version and marked it.
+- **Part B** is small decisions I made so work could continue. Change any you disagree with.
+
+---
+
+## Part A: Big decisions (please answer)
+
+### A1. ~~Passport.js can't run on Cloudflare Workers~~ **Decided 2026-12-09: Google sign-in uses Arctic**
+Passport.js needs an Express/Node server, which our Cloudflare Worker middle tier isn't. Carter chose to stay on Cloudflare (free tier) and use **[Arctic](https://github.com/pilcrowonpaper/arctic)** (MIT, ~1.5M weekly npm downloads) for the Google OAuth handshake. Our own code still handles password login, password hashing and the session cookie; Passport doesn't do those either.
+Code: `worker/src/auth/strategies.ts` (`LocalStrategy`, `GoogleStrategy`).
+
+### A2. "Chats encrypted with TLS 1.3 with multi-key hashing": what did you mean by multi-key hashing?
+What's in place now:
+- **In transit:** chat runs over `wss://`, which is TLS. TLS 1.3-only is a Cloudflare dashboard setting (SSL/TLS → Edge Certificates → Minimum TLS Version = 1.3). It can't be set in code. See `docs/SECURITY.md`.
+- **At rest:** every message is encrypted with AES-256-GCM using a separate key for each group. Each key is derived with HKDF from a master key, and every message is tamper-checked.
+
+Did "multi-key hashing" mean one of these?
+- (a) The per-group key derivation above.
+- (b) **End-to-end encryption**, where the server can't read chats at all. That's a big change: browsers would hold the keys, there would be key exchange when people join, and new members couldn't read old history.
+- (c) Something else, such as message signing.
+
+> Answer: "I want the TLS to be ready for post quantum ... by making the key using multiple methods of PKI."
+>
+> **Decided / done (no cost, no code):** That idea is *hybrid key exchange*. Cloudflare already does it by default on every plan: TLS 1.3 connections combine classical X25519 with post-quantum ML-KEM-768 (`X25519MLKEM768`), so both would have to be broken. Your action items:
+> - After deploying on a custom domain, set Minimum TLS Version = 1.3, because hybrid only exists in 1.3.
+> - Check Chrome DevTools → Security, which should show `X25519MLKEM768`.
+>
+> Certificates are still classical industry-wide, which doesn't affect "harvest now, decrypt later". Stored data uses AES-256, which is already quantum-resistant. Details: `docs/SECURITY.md` → "In transit". No end-to-end chat encryption (option b) was built.
+
+### A3. Friends system: what should "friends" be?
+The brief says the app uses relationships, but it doesn't say how people become friends. Right now people connect **only through challenge groups** (invite links). Everyone has a public `@username` page that shows only what they choose to share. I did **not** build friend requests or friend lists. Should there be:
+- (a) Friend requests and accept, with a friends list?
+- (b) One-way "follow"?
+- (c) Nothing beyond groups?
+
+And should privacy settings have a "friends only" level between public and private?
+
+> Answer:
+
+### A4. "Posting": is there a social feed?
+You listed "posting" as something users might show publicly. Right now the only "posts" are the optional *"how I made it" notes* on earnings entries. Users can show recent notes on their public profile. Do you want a real post feed: status updates, likes, comments, a global or friends feed?
+
+> Answer:
+
+### A5. Email provider (needed for the weekly emails, plus password reset and email verification)
+Cloudflare's own email sending can only deliver to verified addresses, so a transactional email provider is required. I wrote a `ResendSender` (`worker/src/email.ts`) that activates when `RESEND_API_KEY` and `EMAIL_FROM` are set. Until then, emails are only logged. Which provider do you want: Resend, Postmark, SendGrid, or AWS SES? Do you own a domain to send from?
+
+Because there's no email provider yet, these are **not built**:
+- **Password reset ("forgot password")**
+- **Email verification at sign-up**
+
+Both are important before launch.
+
+> Answer: "Suggest an email provider. Keep in mind that I don't want to spend money."
+>
+> **Recommendation: Resend, free plan.** It's already wired up: set `RESEND_API_KEY` and `EMAIL_FROM` as Worker secrets.
+> - **Free plan:** 100 emails/day (per Resend's docs), and reportedly 3,000/month. Verify at resend.com/pricing. That covers Sunday emails for a few hundred users, plus resets and verifications.
+> - **Why not the others:** Cloudflare Email Service is free only to *verified* addresses; arbitrary recipients need Workers Paid ($5/mo). SendGrid dropped its free tier. SES costs money after its trial.
+> - **One unavoidable cost:** every reputable provider needs a domain you own to send from. Gmail/Outlook addresses get rejected by DMARC when sent through a third party. A domain is about $10/yr at Cloudflare Registrar (at-cost pricing) and would also give you the custom domain needed for TLS 1.3-only (A2).
+> - **Until you have a domain:** Resend's test sender only delivers to your own account email. That's enough to test the weekly email to yourself.
+>
+> **Still open:** do you want to buy a domain? Password reset and email verification get built once email can actually send.
+
+### A6. Hosting shape: Pages plus a separate Worker
+Pages Functions can't *define* Durable Objects or cron triggers. So the app is:
+- **Pages**: the React app, plus a tiny `functions/api/[[path]].ts` proxy.
+- **One Worker** (`webugeting-api`): the API, all Durable Objects, and the Sunday cron. Pages reaches it through a service binding.
+
+This keeps your 3 tiers. Cloudflare now also offers "Workers with static assets" (one deployable instead of two). OK to stay on Pages?
+
+> Answer:
+
+### A7. What counts as "money made": gross revenue or profit?
+Entries are positive amounts, in cents, from $0.01 to $1,000,000 per entry. No expenses or negative amounts. If someone spends $40 on supplies to earn $100, should they log $100 or $60? Should there be an expenses field, with rankings on profit?
+
+> Answer: "Make it a setting whether expenses should be tracked in a group or not."
+>
+> **Done.**
+> - **The setting:** each group has a **"Track expenses and rank by profit"** setting. It's chosen at creation, and the owner can change it on the Members tab until the first entry is logged, so scoring can't change mid-competition.
+> - **In profit groups:** the entry form shows a "Spent" field.
+>   - The leaderboards (official, live, final) and the Sunday email rank by **earned − spent**.
+>   - A $0-earned, supplies-only day is allowed, and a week can be negative.
+>   - Nobody is "leader" for a week in which no one made a profit.
+> - **In normal groups:** expenses are never sent to the group. They stay in your private ledger.
+> - **Small call (B19):** the global top-5 now counts each shared entry's profit (earned − spent, floored at $0), since it's "most profitable categories". Entries without expenses count the same as before.
+
+### A8. Leaderboard reveal vs. live activity
+Members see each other's entries in the group's **Activity** feed as they're logged. That feed is where the idea-sharing notes live. The **official** leaderboard publishes Sunday 09:00 UTC. A week covers entries dated Sunday through Saturday, and entries in a published week are locked. I also show an **unofficial "this week so far"** board, computed in the browser. Options:
+- (a) Keep it as is: live feed, official Sunday snapshot.
+- (b) Hide amounts until Sunday for a "big reveal" (notes still visible).
+- (c) Something else.
+
+Also: is the weekly email announcing the leader **for that week** (current behavior, plus the overall leader as a second line) right, or should the headline be the overall leader?
+
+> Answer:
+
+### A9. What feeds the global "Top 5 categories"?
+Right now it counts **only entries shared with at least one group**, anonymously (no user ids are stored in global stats), over the **last 30 days**. Group-specific custom categories are counted as "Other" so their names don't leak. Should private entries count anonymously too? Is 30 days the right window (vs. this week, or all time)?
+
+> Answer:
+
+### A10. App name and domain
+I used **"Hustle Board"** as a placeholder name (repo: Webugeting). The production origin is set to `https://webugeting.pages.dev` in `worker/wrangler.toml`. What's the real name and domain?
+
+> Answer:
+
+### A11. Account deletion, data export, moderation
+None of these are built yet:
+- **Account deletion / data export**: probably expected for financial data.
+- **Chat moderation**: report, block, owner removes a member.
+- **Group ownership transfer**: the owner can't currently leave while others remain.
+
+Which do you want before launch?
+
+> Answer:
+
+---
+
+## Part B: Small decisions I made (change any you like)
+
+| # | Decision | Where |
+|---|---|---|
+| B1 | **Strong password:** at least 12 characters (max 128), with upper, lower, number and symbol. No character repeated 4+ times in a row, no common passwords, and it can't contain the username or the email name. The checklist updates live in the UI using the same rules. | `shared/password.ts` |
+| B2 | **Password hashing:** PBKDF2-SHA256 at 100,000 iterations (the most Workers allows), done in the Worker so the Durable Object only stores the hash. Argon2id would need a WASM module. Want it? | `worker/src/crypto/password.ts` |
+| B3 | **Usernames:** 3–20 characters, letters/numbers/underscore, must start with a letter, case-insensitive unique, shown as `@name`, reserved words blocked, **can't be changed**. | `shared/username.ts` |
+| B4 | **Encryption at rest:** every Durable Object value is AES-256-GCM encrypted with a key unique to that object (HKDF from one `MASTER_KEY` secret). Storage keys (ids, dates) stay readable for lookups. Usernames appear in registry key names because they're public anyway. Emails and Google ids are stored only as HMAC "blind indexes" for lookup, and the email itself is encrypted inside the user's record. | `worker/src/storage`, `docs/SECURITY.md` |
+| B5 | **Sessions:** signed HttpOnly + Secure + SameSite=Lax cookie, 7 days, stateless. "Log out of all devices" isn't possible without a server-side check. Add it? | `worker/src/auth/session.ts` |
+| B6 | **Login throttling:** 5 wrong passwords lock the account for 15 minutes. | `worker/src/services/lockout.ts` |
+| B7 | **Google sign-in never auto-links** to an existing account with the same email (that would allow account takeover). Users sign in with their password, then link Google in Settings. | `worker/src/app.ts` |
+| B8 | **Group length:** 7 days to 24 months, chosen in days, weeks or months. Start date today or later. | `shared/time.ts` |
+| B9 | **Limits:** 50 members per group, 25 groups per user, 30 custom categories per group, 500-character notes, 2,000-character chat messages, 10 chat messages per 10 seconds. | `shared/validation.ts` |
+| B10 | **Any member** can add a custom category to a group (not only the owner). | `group-service.ts` |
+| B11 | **One entry can count toward several groups** (checkboxes default to all your active groups). Notes are shared with the group unless "share this note" is unticked. | Dashboard |
+| B12 | **Entries lock** once their week's leaderboard is published (no edits or deletes after Sunday 09:00 UTC). Entries can be dated up to 1 day ahead of the UTC date, for time zones. No "edit" yet, only delete and re-add. | `shared/time.ts` |
+| B13 | **Archived groups:** after the end date the group is read-only (no entries, no new members, chat read-only) but fully viewable, including a "Final results" board. | `group-service.ts` |
+| B14 | **Default categories:** Freelance/Services, Delivery & Rideshare, Reselling & Flipping, Crafts & Handmade, Tutoring & Lessons, Pet Care, Lawn & Yard Work, Odd Jobs & Labor, Content Creation, Online Store, Food & Baking, Other. | `shared/categories.ts` |
+| B15 | **Privacy defaults:** everything on the public profile is **hidden** until the user turns it on. Notes on the profile only show amounts if "total earnings" is public too. | `shared/privacy.ts` |
+| B16 | **"Pie chart of income":** I used a labeled bar list (category, bar, amount, %) instead of a pie. Pies are hard to read when slices are close in size, and bars print every value. Easy to swap if you really want a pie. | `web/src/components/CategoryBars.tsx` |
+| B17 | **Weekly email** goes only to members who opted in (checkbox at sign-up, changeable in Settings). | `worker/src/cron.ts` |
+| B18 | **Cron** runs daily at 09:00 UTC. Sunday runs publish the week; every run refreshes the global top 5 and archives ended groups. A missed run catches up automatically. | `worker/wrangler.toml` |
+| B19 | **Global top 5 uses profit** (earned − spent per shared entry, floored at $0). Expense tracking is a per-group setting that locks after the first entry. | `worker/src/app.ts`, `group-service.ts` |

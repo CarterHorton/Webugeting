@@ -1,0 +1,93 @@
+import type { Category } from "./categories";
+import type { CategoryTotal, WeeklySnapshot } from "./leaderboard";
+import type { PrivacySettings } from "./privacy";
+
+/** Shapes shared by the React client and the API worker. */
+
+export interface Me {
+  userId: string;
+  username: string;
+  displayName: string;
+  bio: string;
+  emailOptIn: boolean;
+  hasPassword: boolean;
+  hasGoogle: boolean;
+  privacy: PrivacySettings;
+  joinedAt: number;
+}
+
+export interface PrivateEntry {
+  id: string;
+  amountCents: number;
+  /** Missing on entries logged before expense tracking existed (treat as 0). */
+  expenseCents?: number;
+  categoryId: string;
+  date: string;
+  note: string;
+  shareNote: boolean;
+  groupIds: string[];
+  createdAt: number;
+}
+
+export type GroupStatus = "upcoming" | "active" | "archived";
+
+export interface GroupMember {
+  userId: string;
+  username: string;
+  role: "owner" | "member";
+  joinedAt: number;
+}
+
+export interface GroupSummary {
+  id: string;
+  name: string;
+  status: GroupStatus;
+  startDate: string;
+  endDate: string;
+  memberCount: number;
+  /** Members log expenses and the leaderboard ranks by profit. */
+  trackExpenses: boolean;
+}
+
+export interface GroupDetail extends GroupSummary {
+  description: string;
+  ownerId: string;
+  members: GroupMember[];
+  customCategories: Category[];
+  /** Only returned to the owner. */
+  inviteCode?: string;
+}
+
+export interface GroupEntry {
+  id: string;
+  userId: string;
+  username: string;
+  amountCents: number;
+  /** Only present in groups that track expenses. */
+  expenseCents?: number;
+  categoryId: string;
+  date: string;
+  note?: string;
+  createdAt: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  userId: string;
+  username: string;
+  text: string;
+  sentAt: number;
+}
+
+export interface GlobalStats {
+  updatedAt: number | null;
+  windowDays: number;
+  top: CategoryTotal[];
+}
+
+export type { WeeklySnapshot, CategoryTotal, Category, PrivacySettings };
+
+export interface ApiError {
+  error: string;
+  details?: string[];
+}

@@ -1,0 +1,9 @@
+# Cloudflare Pages project (presentation tier): serves the React build from dist/
+# and forwards /api/* to the API Worker through a service binding (functions/api).
+name = "webugeting"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-01"
+
+[[services]]
+binding = "API"
+service = "webugeting-api"

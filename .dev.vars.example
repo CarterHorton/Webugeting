@@ -1,0 +1,10 @@
+# Copy to worker/.dev.vars for `npm run dev:worker`. Never commit the real file.
+# Generate values with:  openssl rand -base64 32   /   openssl rand -base64 48
+MASTER_KEY=REPLACE_WITH_32_BYTE_BASE64
+SESSION_SECRET=REPLACE_WITH_AT_LEAST_32_RANDOM_CHARACTERS
+APP_ORIGIN=http://localhost:5173
+# Optional
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+RESEND_API_KEY=
+EMAIL_FROM=

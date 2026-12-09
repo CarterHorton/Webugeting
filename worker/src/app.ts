@@ -1,0 +1,518 @@
+import { isDefaultCategory } from "../../shared/categories";
+import { scoreCents } from "../../shared/leaderboard";
+import { validateEmail } from "../../shared/email";
+import { checkPassword } from "../../shared/password";
+import { toIsoDate } from "../../shared/time";
+import type { PrivateEntry } from "../../shared/types";
+import { normalizeUsername, validateUsername } from "../../shared/username";
+import { validateEntryInput, validateGroupInput } from "../../shared/validation";
+import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
+import { GoogleStrategy, LocalStrategy } from "./auth/strategies";
+import { decryptJson, encryptJson } from "./crypto/aes";
+import { fromBase64Url, randomId, toBase64Url } from "./crypto/encoding";
+import { deriveAesKey, deriveHmacKey, importMasterKey } from "./crypto/keys";
+import { hashPassword } from "./crypto/password";
+import { blindIndex, signToken, verifyToken } from "./crypto/tokens";
+import type { Env } from "./env";
+import { AppError, badRequest, unwrap } from "./errors";
+import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
+import { Router, type Params } from "./router";
+
+interface Ctx {
+  request: Request;
+  env: Env;
+  url: URL;
+  now: number;
+  session: Session | null;
+}
+
+// ---------------------------------------------------------------------------------
+// Durable Object stubs
+// ---------------------------------------------------------------------------------
+const registry = (env: Env) => env.REGISTRY.get(env.REGISTRY.idFromName("global"));
+const globalStats = (env: Env) => env.GLOBAL_STATS.get(env.GLOBAL_STATS.idFromName("global"));
+const userObj = (env: Env, userId: string) => env.USERS.get(env.USERS.idFromName(userId));
+const groupObj = (env: Env, groupId: string) => env.GROUPS.get(env.GROUPS.idFromName(groupId));
+
+// ---------------------------------------------------------------------------------
+// Derived keys (cached per isolate)
+// ---------------------------------------------------------------------------------
+interface Keys {
+  emailIndex: CryptoKey;
+  googleIndex: CryptoKey;
+  pending: CryptoKey;
+  oauthState: CryptoKey;
+}
+let keyCache: { master: string; keys: Promise<Keys> } | undefined;
+function keys(env: Env): Promise<Keys> {
+  if (!keyCache || keyCache.master !== env.MASTER_KEY) {
+    keyCache = {
+      master: env.MASTER_KEY,
+      keys: (async () => {
+        const m = await importMasterKey(env.MASTER_KEY);
+        return {
+          emailIndex: await deriveHmacKey(m, "email-index"),
+          googleIndex: await deriveHmacKey(m, "google-index"),
+          pending: await deriveAesKey(m, "pending-signup"),
+          oauthState: await deriveHmacKey(m, "oauth-state"),
+        };
+      })(),
+    };
+  }
+  return keyCache.keys;
+}
+
+const isSecure = (env: Env) => env.APP_ORIGIN.startsWith("https://");
+const ID_RE = /^[A-Za-z0-9_-]{10,64}$/;
+
+function requireSession(ctx: Ctx): Session {
+  if (!ctx.session) throw new AppError(401, "Please sign in");
+  return ctx.session;
+}
+
+function requireId(params: Params, key: string): string {
+  const v = params[key];
+  if (!v || !ID_RE.test(v)) throw new AppError(404, "Not found");
+  return v;
+}
+
+async function startSession(ctx: Ctx, s: Session, body: unknown, status = 200): Promise<Response> {
+  const cookie = await createSessionCookie(ctx.env.SESSION_SECRET, s, ctx.now, isSecure(ctx.env));
+  return json(body, { status, headers: { "Set-Cookie": cookie } });
+}
+
+// ---------------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------------
+export const router = new Router<Ctx>();
+
+router.on("GET", "/api/health", async () => json({ ok: true }));
+
+// ----- auth: local -----
+
+router.on("POST", "/api/auth/register", async (ctx) => {
+  const body = await readJson(ctx.request);
+  const username = validateUsername(String(body.username ?? ""));
+  if (!username.ok) throw badRequest(username.error);
+  const email = validateEmail(String(body.email ?? ""));
+  if (!email.ok) throw badRequest(email.error);
+  const password = String(body.password ?? "");
+  const problems = checkPassword(password, { username: username.value, email: email.value });
+  if (problems.length) throw badRequest("Password is not strong enough", problems);
+
+  const k = await keys(ctx.env);
+  const claim = { userId: randomId(), username: username.value, emailIndex: await blindIndex(k.emailIndex, email.value) };
+  const passwordHash = await hashPassword(password);
+  await unwrap(registry(ctx.env).claimAccount(claim));
+  try {
+    await unwrap(
+      userObj(ctx.env, claim.userId).create({
+        userId: claim.userId,
+        username: claim.username,
+        email: email.value,
+        passwordHash,
+        googleLinked: false,
+        emailOptIn: body.emailOptIn === true,
+        now: ctx.now,
+      }),
+    );
+  } catch (e) {
+    await unwrap(registry(ctx.env).releaseAccount(claim));
+    throw e;
+  }
+  const me = await unwrap(userObj(ctx.env, claim.userId).getMe());
+  return startSession(ctx, { userId: claim.userId, username: claim.username }, me, 201);
+});
+
+router.on("POST", "/api/auth/login", async (ctx) => {
+  const body = await readJson(ctx.request);
+  const env = ctx.env;
+  const strategy = new LocalStrategy({
+    findUserId: async (identifier) => {
+      const id = identifier.trim();
+      if (id.includes("@") && !id.startsWith("@")) {
+        const email = validateEmail(id);
+        if (!email.ok) return undefined;
+        return unwrap(registry(env).lookupEmail(await blindIndex((await keys(env)).emailIndex, email.value)));
+      }
+      return unwrap(registry(env).lookupUsername(normalizeUsername(id)));
+    },
+    getPasswordHash: (userId, now) => unwrap(userObj(env, userId).getPasswordHash(now)),
+    recordResult: (userId, ok, now) => unwrap(userObj(env, userId).recordLoginResult(ok, now)),
+    getUsername: async (userId) => (await unwrap(userObj(env, userId).getMe())).username,
+  });
+  const outcome = await strategy.authenticate(
+    { identifier: String(body.identifier ?? ""), password: String(body.password ?? "") },
+    ctx.now,
+  );
+  if (outcome.kind === "fail") throw new AppError(outcome.status, outcome.message);
+  const me = await unwrap(userObj(env, outcome.userId).getMe());
+  return startSession(ctx, { userId: outcome.userId, username: outcome.username }, me);
+});
+
+router.on("POST", "/api/auth/logout", async (ctx) =>
+  json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } }),
+);
+
+router.on("GET", "/api/auth/username-available", async (ctx) => {
+  const v = validateUsername(ctx.url.searchParams.get("username") ?? "");
+  if (!v.ok) return json({ available: false, reason: v.error });
+  return json({ available: await unwrap(registry(ctx.env).isUsernameAvailable(v.value)) });
+});
+
+// ----- auth: Google -----
+
+const OAUTH_COOKIE = "wb_oauth";
+const PENDING_COOKIE = "wb_pending";
+
+function googleStrategy(env: Env): GoogleStrategy {
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw new AppError(501, "Google sign-in is not configured");
+  return new GoogleStrategy({
+    clientId: env.GOOGLE_CLIENT_ID,
+    clientSecret: env.GOOGLE_CLIENT_SECRET,
+    redirectUri: `${env.APP_ORIGIN}/api/auth/google/callback`,
+  });
+}
+
+router.on("GET", "/api/auth/google", async (ctx) => {
+  const google = googleStrategy(ctx.env);
+  const mode = ctx.url.searchParams.get("mode") === "link" ? "link" : "login";
+  if (mode === "link") requireSession(ctx);
+  const { url, state, codeVerifier } = google.begin();
+  // state + PKCE verifier ride in a short-lived signed cookie scoped to the OAuth routes.
+  const token = await signToken((await keys(ctx.env)).oauthState, {
+    state,
+    verifier: codeVerifier,
+    mode,
+    uid: ctx.session?.userId ?? null,
+    exp: ctx.now + 10 * 60_000,
+  });
+  const cookie = serializeCookie(OAUTH_COOKIE, token, { path: "/api/auth/google", maxAgeSeconds: 600, secure: isSecure(ctx.env) });
+  return redirect(url, [cookie]);
+});
+
+router.on("GET", "/api/auth/google/callback", async (ctx) => {
+  const env = ctx.env;
+  const google = googleStrategy(env);
+  const k = await keys(env);
+  const clearOauth = serializeCookie(OAUTH_COOKIE, "", { path: "/api/auth/google", maxAgeSeconds: 0, secure: isSecure(env) });
+  const fail = (reason: string) => redirect(`/login?error=${encodeURIComponent(reason)}`, [clearOauth]);
+
+  const saved = await verifyToken<{ state: string; verifier: string; mode: string; uid: string | null; exp: number }>(
+    k.oauthState,
+    parseCookies(ctx.request.headers.get("Cookie"))[OAUTH_COOKIE],
+    ctx.now,
+  );
+  const code = ctx.url.searchParams.get("code");
+  if (!saved || !code || saved.state !== ctx.url.searchParams.get("state")) return fail("google_state");
+
+  let profile;
+  try {
+    profile = await google.profile(code, saved.verifier);
+  } catch (e) {
+    console.error(e);
+    return fail("google_failed");
+  }
+  const googleIndex = await blindIndex(k.googleIndex, profile.sub);
+
+  if (saved.mode === "link") {
+    if (!ctx.session || ctx.session.userId !== saved.uid) return fail("google_link_session");
+    await unwrap(registry(env).linkGoogle(googleIndex, ctx.session.userId));
+    await unwrap(userObj(env, ctx.session.userId).setGoogleLinked());
+    return redirect("/settings?linked=google", [clearOauth]);
+  }
+
+  const existing = await unwrap(registry(env).lookupGoogle(googleIndex));
+  if (existing) {
+    const me = await unwrap(userObj(env, existing).getMe());
+    const cookie = await createSessionCookie(env.SESSION_SECRET, { userId: existing, username: me.username }, ctx.now, isSecure(env));
+    return redirect("/dashboard", [clearOauth, cookie]);
+  }
+  if (!profile.emailVerified) return fail("google_unverified");
+  const email = validateEmail(profile.email);
+  if (!email.ok) return fail("google_email");
+  // Never auto-link by email: the existing account's email was never verified by us,
+  // so auto-linking would let someone pre-register a victim's address and take over.
+  if (await unwrap(registry(env).lookupEmail(await blindIndex(k.emailIndex, email.value)))) {
+    return fail("email_in_use");
+  }
+  const pendingPayload = { sub: profile.sub, email: email.value, exp: ctx.now + 15 * 60_000 };
+  const pending = toBase64Url(await encryptJson(k.pending, pendingPayload, PENDING_COOKIE));
+  const pendingCookie = serializeCookie(PENDING_COOKIE, pending, { path: "/api/auth", maxAgeSeconds: 900, secure: isSecure(env) });
+  return redirect("/choose-username", [clearOauth, pendingCookie]);
+});
+
+router.on("POST", "/api/auth/google/complete", async (ctx) => {
+  const env = ctx.env;
+  const k = await keys(env);
+  const raw = parseCookies(ctx.request.headers.get("Cookie"))[PENDING_COOKIE];
+  let pending: { sub: string; email: string; exp: number } | null;
+  try {
+    pending = raw ? await decryptJson(k.pending, fromBase64Url(raw), PENDING_COOKIE) : null;
+  } catch {
+    pending = null;
+  }
+  if (!pending || pending.exp <= ctx.now) throw new AppError(400, "Your Google sign-in expired. Please try again.");
+
+  const body = await readJson(ctx.request);
+  const username = validateUsername(String(body.username ?? ""));
+  if (!username.ok) throw badRequest(username.error);
+  const claim = {
+    userId: randomId(),
+    username: username.value,
+    emailIndex: await blindIndex(k.emailIndex, pending.email),
+    googleIndex: await blindIndex(k.googleIndex, pending.sub),
+  };
+  await unwrap(registry(env).claimAccount(claim));
+  try {
+    await unwrap(
+      userObj(env, claim.userId).create({
+        userId: claim.userId,
+        username: claim.username,
+        email: pending.email,
+        passwordHash: null,
+        googleLinked: true,
+        emailOptIn: body.emailOptIn === true,
+        now: ctx.now,
+      }),
+    );
+  } catch (e) {
+    await unwrap(registry(env).releaseAccount(claim));
+    throw e;
+  }
+  const me = await unwrap(userObj(env, claim.userId).getMe());
+  const sessionCookie = await createSessionCookie(env.SESSION_SECRET, { userId: claim.userId, username: claim.username }, ctx.now, isSecure(env));
+  const headers = new Headers();
+  headers.append("Set-Cookie", sessionCookie);
+  headers.append("Set-Cookie", serializeCookie(PENDING_COOKIE, "", { path: "/api/auth", maxAgeSeconds: 0, secure: isSecure(env) }));
+  return json(me, { status: 201, headers });
+});
+
+// ----- me -----
+
+router.on("GET", "/api/me", async (ctx) => {
+  const s = requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).getMe()));
+});
+
+router.on("PATCH", "/api/me", async (ctx) => {
+  const s = requireSession(ctx);
+  const body = await readJson(ctx.request);
+  return json(await unwrap(userObj(ctx.env, s.userId).updateProfile(body)));
+});
+
+router.on("GET", "/api/me/entries", async (ctx) => {
+  const s = requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).listEntries()));
+});
+
+router.on("POST", "/api/me/entries", async (ctx) => {
+  const s = requireSession(ctx);
+  const env = ctx.env;
+  const body = await readJson(ctx.request);
+  const groupIds = Array.isArray(body.groupIds) ? [...new Set(body.groupIds.filter((g): g is string => typeof g === "string"))] : [];
+  if (groupIds.length > 20) throw badRequest("Too many groups selected");
+
+  // Base validation; custom (group-defined) categories are checked by each group.
+  const categoryId = String(body.categoryId ?? "");
+  const custom = !isDefaultCategory(categoryId) && categoryId.startsWith("c-") ? [{ id: categoryId, label: categoryId }] : [];
+  if (custom.length && groupIds.length === 0) throw badRequest("Group categories can only be used when sharing with that group");
+  const v = validateEntryInput(body, ctx.now, { customCategories: custom });
+  if (!v.ok) throw badRequest(v.error);
+
+  const mine = new Set((await unwrap(userObj(env, s.userId).listGroups())).map((g) => g.id));
+  const id = randomId();
+  const accepted: string[] = [];
+  const errors: string[] = [];
+  for (const gid of groupIds) {
+    if (!mine.has(gid)) {
+      errors.push("You are not a member of one of the selected groups");
+      continue;
+    }
+    const r = await groupObj(env, gid).addEntry(s, { ...v.value, id, createdAt: ctx.now }, ctx.now);
+    if (r.ok) accepted.push(gid);
+    else errors.push(r.error);
+  }
+  if (groupIds.length > 0 && accepted.length === 0) throw badRequest("The entry was not accepted by any group", errors);
+
+  const entry: PrivateEntry = { id, ...v.value, groupIds: accepted, createdAt: ctx.now };
+  await unwrap(userObj(env, s.userId).addEntry(entry));
+  // Private entries stay private: only entries shared with a group feed the (anonymous) global stats.
+  if (accepted.length > 0) await unwrap(globalStats(env).record(entry.categoryId, globalProfitCents(entry), entry.date));
+  return json({ entry, errors }, { status: 201 });
+});
+
+/** "Most profitable" categories: an entry adds what it earned minus what it cost, never below zero. */
+function globalProfitCents(e: { amountCents: number; expenseCents?: number }): number {
+  return Math.max(0, scoreCents(e, "profit"));
+}
+
+router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const env = ctx.env;
+  const id = requireId(params, "id");
+  const entry = await unwrap(userObj(env, s.userId).deleteEntry(id, ctx.now));
+  for (const gid of entry.groupIds) await unwrap(groupObj(env, gid).removeEntry(s.userId, id, ctx.now));
+  if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalProfitCents(entry), entry.date));
+  return json({ ok: true });
+});
+
+// ----- public profiles -----
+
+router.on("GET", "/api/users/:username", async (ctx, params) => {
+  const name = validateUsername(params.username ?? "");
+  if (!name.ok) throw new AppError(404, "User not found");
+  const userId = await unwrap(registry(ctx.env).lookupUsername(name.value));
+  if (!userId) throw new AppError(404, "User not found");
+  return json(await unwrap(userObj(ctx.env, userId).getPublicProfile()));
+});
+
+// ----- groups -----
+
+router.on("GET", "/api/groups", async (ctx) => {
+  const s = requireSession(ctx);
+  const refs = await unwrap(userObj(ctx.env, s.userId).listGroups());
+  const summaries = await Promise.all(refs.map((g) => unwrap(groupObj(ctx.env, g.id).summary(ctx.now))));
+  return json(summaries);
+});
+
+router.on("POST", "/api/groups", async (ctx) => {
+  const s = requireSession(ctx);
+  const env = ctx.env;
+  const body = await readJson(ctx.request);
+  const v = validateGroupInput(body, toIsoDate(ctx.now));
+  if (!v.ok) throw badRequest(v.error);
+  if ((await unwrap(userObj(env, s.userId).listGroups())).length >= 25) throw badRequest("You can be in at most 25 groups");
+  const id = randomId();
+  const inviteCode = randomId(12);
+  const summary = await unwrap(groupObj(env, id).create({ id, ...v.value, inviteCode, owner: s, now: ctx.now }));
+  await unwrap(registry(env).registerGroup(id, inviteCode));
+  await unwrap(userObj(env, s.userId).addGroup({ id, name: summary.name }));
+  return json(summary, { status: 201 });
+});
+
+router.on("GET", "/api/groups/:id", async (ctx, params) => {
+  const s = requireSession(ctx);
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).detail(s.userId, ctx.now)));
+});
+
+router.on("PATCH", "/api/groups/:id", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const body = await readJson(ctx.request);
+  if (typeof body.trackExpenses !== "boolean") throw badRequest("Nothing to update");
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).setTrackExpenses(s.userId, body.trackExpenses, ctx.now)));
+});
+
+router.on("POST", "/api/groups/:id/leave", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const id = requireId(params, "id");
+  await unwrap(groupObj(ctx.env, id).leave(s.userId));
+  await unwrap(userObj(ctx.env, s.userId).removeGroup(id));
+  return json({ ok: true });
+});
+
+router.on("POST", "/api/groups/:id/invite", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const id = requireId(params, "id");
+  const newCode = randomId(12);
+  await unwrap(registry(ctx.env).setInvite(newCode, id));
+  try {
+    const { oldCode } = await unwrap(groupObj(ctx.env, id).rotateInvite(s.userId, newCode));
+    await unwrap(registry(ctx.env).deleteInvite(oldCode));
+  } catch (e) {
+    await unwrap(registry(ctx.env).deleteInvite(newCode));
+    throw e;
+  }
+  return json({ inviteCode: newCode });
+});
+
+router.on("POST", "/api/groups/:id/categories", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const cat = await unwrap(groupObj(ctx.env, requireId(params, "id")).addCategory(s.userId, String(body.label ?? ""), ctx.now));
+  return json(cat, { status: 201 });
+});
+
+router.on("GET", "/api/groups/:id/entries", async (ctx, params) => {
+  const s = requireSession(ctx);
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).listEntries(s.userId)));
+});
+
+router.on("GET", "/api/groups/:id/leaderboard", async (ctx, params) => {
+  const s = requireSession(ctx);
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).snapshots(s.userId)));
+});
+
+router.on("GET", "/api/groups/:id/messages", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const beforeRaw = ctx.url.searchParams.get("before");
+  const before = beforeRaw && /^\d{1,15}$/.test(beforeRaw) ? Number(beforeRaw) : null;
+  const limit = Number(ctx.url.searchParams.get("limit") ?? "50") || 50;
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).listMessages(s.userId, before, limit)));
+});
+
+router.on("POST", "/api/groups/:id/messages", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const msg = await unwrap(groupObj(ctx.env, requireId(params, "id")).sendMessage(s, String(body.text ?? "")));
+  return json(msg, { status: 201 });
+});
+
+router.on("GET", "/api/groups/:id/chat", async (ctx, params) => {
+  const s = requireSession(ctx);
+  if (ctx.request.headers.get("Upgrade") !== "websocket") throw new AppError(426, "Expected WebSocket");
+  // Browsers do not apply CORS to WebSockets, so check Origin to stop cross-site socket hijacking.
+  if (ctx.request.headers.get("Origin") !== ctx.env.APP_ORIGIN) throw new AppError(403, "Cross-site request blocked");
+  const headers = new Headers({ Upgrade: "websocket", "X-User-Id": s.userId, "X-Username": s.username });
+  return groupObj(ctx.env, requireId(params, "id")).fetch(new Request("https://group/chat", { headers }));
+});
+
+// ----- invites -----
+
+async function groupForInvite(env: Env, code: string): Promise<string> {
+  if (!ID_RE.test(code)) throw new AppError(404, "Invite link is invalid or has been replaced");
+  const id = await unwrap(registry(env).lookupInvite(code));
+  if (!id) throw new AppError(404, "Invite link is invalid or has been replaced");
+  return id;
+}
+
+router.on("GET", "/api/invites/:code", async (ctx, params) => {
+  const code = params.code ?? "";
+  const id = await groupForInvite(ctx.env, code);
+  return json(await unwrap(groupObj(ctx.env, id).invitePreview(code, ctx.now)));
+});
+
+router.on("POST", "/api/invites/:code/join", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const code = params.code ?? "";
+  const id = await groupForInvite(ctx.env, code);
+  const summary = await unwrap(groupObj(ctx.env, id).join(s, code, ctx.now));
+  await unwrap(userObj(ctx.env, s.userId).addGroup({ id, name: summary.name }));
+  return json(summary);
+});
+
+// ----- global -----
+
+router.on("GET", "/api/global/top-categories", async (ctx) => {
+  const stats = await unwrap(globalStats(ctx.env).get());
+  return json(stats, { headers: { "Cache-Control": "public, max-age=300" } });
+});
+
+// ---------------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------------
+export async function handleRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  try {
+    if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, { status: 404 });
+    assertSameOrigin(request, env.APP_ORIGIN);
+    const match = router.match(request.method, url.pathname);
+    if (match === null) return json({ error: "Not found" }, { status: 404 });
+    if (match === "method-not-allowed") return json({ error: "Method not allowed" }, { status: 405 });
+    const now = Date.now();
+    const session = await readSession(request, env.SESSION_SECRET, now);
+    return await match.handler({ request, env, url, now, session }, match.params);
+  } catch (e) {
+    return errorResponse(e);
+  }
+}

@@ -1,0 +1,345 @@
+import { validateCustomCategory, type Category } from "../../../shared/categories";
+import { buildWeeklySnapshot, metricFor, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
+import { addDays, isEntryDateLocked, latestPublishableWeek, toIsoDate, weekIdForDate } from "../../../shared/time";
+import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupStatus, GroupSummary } from "../../../shared/types";
+import { GROUP_MAX_MEMBERS, slidingWindow, validateChatText, validateEntryInput } from "../../../shared/validation";
+import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
+import type { EncryptedStore } from "../storage/encrypted-store";
+
+export interface GroupMeta {
+  id: string;
+  name: string;
+  description: string;
+  ownerId: string;
+  startDate: string;
+  /** Exclusive. */
+  endDate: string;
+  createdAt: number;
+  inviteCode: string;
+  archivedAt: number | null;
+  lastPublishedWeek: string | null;
+  /** Missing on groups created before the setting existed (= false). */
+  trackExpenses?: boolean;
+}
+
+export interface NewGroup {
+  id: string;
+  name: string;
+  description: string;
+  startDate: string;
+  endDate: string;
+  inviteCode: string;
+  owner: { userId: string; username: string };
+  trackExpenses?: boolean;
+  now: number;
+}
+
+interface StoredGroupEntry extends GroupEntry {
+  shareNote: boolean;
+}
+
+export interface UserRef {
+  userId: string;
+  username: string;
+}
+
+export interface TickResult {
+  name: string;
+  /** Newest snapshot published during this tick, if any (used for the weekly email). */
+  published: WeeklySnapshot | null;
+  memberIds: string[];
+  /** True once the group is archived and its final week is published: the cron can stop visiting it. */
+  done: boolean;
+}
+
+export const CHAT_RATE_LIMIT = 10;
+export const CHAT_RATE_WINDOW_MS = 10_000;
+
+export function groupStatus(meta: Pick<GroupMeta, "startDate" | "endDate" | "archivedAt">, now: number): GroupStatus {
+  const today = toIsoDate(now);
+  if (meta.archivedAt !== null || today >= meta.endDate) return "archived";
+  if (today < meta.startDate) return "upcoming";
+  return "active";
+}
+
+/** One instance per challenge group: membership, shared entries, weekly snapshots, chat. */
+export class GroupService {
+  /** Per-user chat send history; in memory is fine because it only throttles bursts. */
+  private chatHistory = new Map<string, number[]>();
+
+  constructor(private readonly store: EncryptedStore) {}
+
+  private async meta(): Promise<GroupMeta> {
+    const m = await this.store.get<GroupMeta>("meta");
+    if (!m) throw notFound("Group not found");
+    return m;
+  }
+
+  private async members(): Promise<GroupMember[]> {
+    return (await this.store.get<GroupMember[]>("members")) ?? [];
+  }
+
+  private async requireMember(userId: string): Promise<{ meta: GroupMeta; members: GroupMember[]; me: GroupMember }> {
+    const [meta, members] = await Promise.all([this.meta(), this.members()]);
+    const me = members.find((m) => m.userId === userId);
+    // 404 rather than 403 so non-members cannot probe which group ids exist.
+    if (!me) throw notFound("Group not found");
+    return { meta, members, me };
+  }
+
+  async create(g: NewGroup): Promise<GroupSummary> {
+    if (await this.store.get("meta")) throw conflict("Group already exists");
+    const meta: GroupMeta = {
+      id: g.id,
+      name: g.name,
+      description: g.description,
+      ownerId: g.owner.userId,
+      startDate: g.startDate,
+      endDate: g.endDate,
+      createdAt: g.now,
+      inviteCode: g.inviteCode,
+      archivedAt: null,
+      lastPublishedWeek: null,
+      trackExpenses: g.trackExpenses === true,
+    };
+    await this.store.put("meta", meta);
+    await this.store.put("members", [{ userId: g.owner.userId, username: g.owner.username, role: "owner", joinedAt: g.now }]);
+    await this.store.put("categories", []);
+    return this.summary(g.now);
+  }
+
+  async summary(now: number): Promise<GroupSummary> {
+    const [meta, members] = await Promise.all([this.meta(), this.members()]);
+    return {
+      id: meta.id,
+      name: meta.name,
+      status: groupStatus(meta, now),
+      startDate: meta.startDate,
+      endDate: meta.endDate,
+      memberCount: members.length,
+      trackExpenses: meta.trackExpenses === true,
+    };
+  }
+
+  async detail(userId: string, now: number): Promise<GroupDetail> {
+    const { meta, members } = await this.requireMember(userId);
+    const detail: GroupDetail = {
+      ...(await this.summary(now)),
+      description: meta.description,
+      ownerId: meta.ownerId,
+      members,
+      customCategories: (await this.store.get<Category[]>("categories")) ?? [],
+    };
+    if (meta.ownerId === userId) detail.inviteCode = meta.inviteCode;
+    return detail;
+  }
+
+  /** What someone holding an invite link may see before joining. */
+  async invitePreview(code: string, now: number): Promise<GroupSummary & { description: string }> {
+    const meta = await this.meta();
+    if (meta.inviteCode !== code) throw notFound("Invite link is invalid or has been replaced");
+    return { ...(await this.summary(now)), description: meta.description };
+  }
+
+  async join(user: UserRef, code: string, now: number): Promise<GroupSummary> {
+    const [meta, members] = await Promise.all([this.meta(), this.members()]);
+    if (meta.inviteCode !== code) throw notFound("Invite link is invalid or has been replaced");
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    if (members.some((m) => m.userId === user.userId)) return this.summary(now);
+    if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
+    members.push({ userId: user.userId, username: user.username, role: "member", joinedAt: now });
+    await this.store.put("members", members);
+    return this.summary(now);
+  }
+
+  async leave(userId: string): Promise<void> {
+    const { meta, members } = await this.requireMember(userId);
+    if (meta.ownerId === userId && members.length > 1) {
+      throw badRequest("The group owner cannot leave while other members remain");
+    }
+    await this.store.put("members", members.filter((m) => m.userId !== userId));
+  }
+
+  /** Owner-only. Returns the old code so the caller can remove it from the registry. */
+  async rotateInvite(userId: string, newCode: string): Promise<{ oldCode: string; newCode: string }> {
+    const { meta } = await this.requireMember(userId);
+    if (meta.ownerId !== userId) throw forbidden("Only the group owner can reset the invite link");
+    const oldCode = meta.inviteCode;
+    meta.inviteCode = newCode;
+    await this.store.put("meta", meta);
+    return { oldCode, newCode };
+  }
+
+  /**
+   * Owner-only. Switching between "earned" and "profit" ranking is allowed only until
+   * the first entry is logged, so the scoring can't change in the middle of a competition.
+   */
+  async setTrackExpenses(userId: string, trackExpenses: boolean, now: number): Promise<GroupSummary> {
+    const { meta } = await this.requireMember(userId);
+    if (meta.ownerId !== userId) throw forbidden("Only the group owner can change how the group is scored");
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    if ((await this.store.list({ prefix: "entry:", limit: 1 })).length > 0) {
+      throw badRequest("Expense tracking can only be changed before anyone logs an entry");
+    }
+    meta.trackExpenses = trackExpenses;
+    await this.store.put("meta", meta);
+    return this.summary(now);
+  }
+
+  /** Any member may add a category (see QUESTIONS.md). */
+  async addCategory(userId: string, label: string, now: number): Promise<Category> {
+    const { meta } = await this.requireMember(userId);
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    const existing = (await this.store.get<Category[]>("categories")) ?? [];
+    const r = validateCustomCategory(label, existing);
+    if (!r.ok) throw badRequest(r.error);
+    await this.store.put("categories", [...existing, r.value]);
+    return r.value;
+  }
+
+  // ----- entries -----
+
+  async addEntry(user: UserRef, raw: { id: string; createdAt: number } & Record<string, unknown>, now: number): Promise<GroupEntry> {
+    const { meta } = await this.requireMember(user.userId);
+    // Only "archived" is a hard stop. An "upcoming" status is computed from the UTC date,
+    // so it must not block someone whose local date already reached the start; the
+    // date-window + future-date checks below decide whether the entry's date is allowed.
+    if (groupStatus(meta, now) === "archived") throw badRequest(`"${meta.name}" has ended and no longer accepts entries`);
+    const customCategories = (await this.store.get<Category[]>("categories")) ?? [];
+    const v = validateEntryInput(raw, now, {
+      customCategories,
+      window: { startDate: meta.startDate, endDate: meta.endDate },
+    });
+    if (!v.ok) throw badRequest(`${meta.name}: ${v.error}`);
+    const tracksExpenses = meta.trackExpenses === true;
+    if (!tracksExpenses && v.value.amountCents === 0) {
+      throw badRequest(`${meta.name} doesn't track expenses, so an entry needs an amount earned`);
+    }
+    if (await this.store.get(`entry:${raw.id}`)) throw conflict("Entry already recorded");
+    const entry: StoredGroupEntry = {
+      id: raw.id,
+      userId: user.userId,
+      username: user.username,
+      amountCents: v.value.amountCents,
+      // Expenses stay private unless the group is scored on profit.
+      ...(tracksExpenses ? { expenseCents: v.value.expenseCents } : {}),
+      categoryId: v.value.categoryId,
+      date: v.value.date,
+      createdAt: raw.createdAt,
+      shareNote: v.value.shareNote,
+      ...(v.value.shareNote && v.value.note ? { note: v.value.note } : {}),
+    };
+    await this.store.put(`entry:${entry.id}`, entry);
+    return toPublicEntry(entry);
+  }
+
+  async removeEntry(userId: string, entryId: string, now: number): Promise<void> {
+    const e = await this.store.get<StoredGroupEntry>(`entry:${entryId}`);
+    if (!e || e.userId !== userId) return; // idempotent: nothing of theirs to remove
+    if (isEntryDateLocked(e.date, now)) throw badRequest("That week's leaderboard has already been published");
+    const meta = await this.meta();
+    if (meta.archivedAt !== null) throw badRequest("This challenge has ended");
+    await this.store.delete(`entry:${entryId}`);
+  }
+
+  private async allEntries(): Promise<StoredGroupEntry[]> {
+    return (await this.store.list<StoredGroupEntry>({ prefix: "entry:" })).map(([, e]) => e);
+  }
+
+  async listEntries(userId: string): Promise<GroupEntry[]> {
+    await this.requireMember(userId);
+    return (await this.allEntries())
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
+      .map(toPublicEntry);
+  }
+
+  // ----- leaderboard -----
+
+  async snapshots(userId: string): Promise<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null }> {
+    await this.requireMember(userId);
+    const weeks = (await this.store.list<WeeklySnapshot>({ prefix: "snap:", reverse: true })).map(([, s]) => s);
+    const final = (await this.store.get<WeeklySnapshot>("final")) ?? null;
+    return { weeks, final };
+  }
+
+  /**
+   * Called daily by the cron. Publishes every week whose publish time has passed
+   * and is not yet published (so a missed cron run self-heals), then archives the
+   * group once its end date arrives. Idempotent.
+   */
+  async tick(now: number): Promise<TickResult> {
+    const meta = await this.meta();
+    const members = await this.members();
+    const refs = members.map(({ userId, username }) => ({ userId, username }));
+    const lastDay = addDays(meta.endDate, -1);
+    const firstWeek = weekIdForDate(meta.startDate);
+    const lastWeek = weekIdForDate(lastDay);
+    const latest = latestPublishableWeek(now);
+    const target = latest < lastWeek ? latest : lastWeek;
+
+    let entries: LedgerEntry[] | null = null;
+    let published: WeeklySnapshot | null = null;
+    let week = meta.lastPublishedWeek ? addDays(meta.lastPublishedWeek, 7) : firstWeek;
+    for (; week <= target; week = addDays(week, 7)) {
+      entries ??= await this.allEntries();
+      published = buildWeeklySnapshot(week, refs, entries, now, false, metricFor(meta.trackExpenses));
+      await this.store.put(`snap:${week}`, published);
+      meta.lastPublishedWeek = week;
+    }
+
+    if (meta.archivedAt === null && toIsoDate(now) >= meta.endDate) {
+      entries ??= await this.allEntries();
+      meta.archivedAt = now;
+      await this.store.put("final", buildWeeklySnapshot(lastWeek, refs, entries, now, true, metricFor(meta.trackExpenses)));
+    }
+    await this.store.put("meta", meta);
+
+    return {
+      name: meta.name,
+      published,
+      memberIds: members.map((m) => m.userId),
+      done: meta.archivedAt !== null && meta.lastPublishedWeek === lastWeek,
+    };
+  }
+
+  // ----- chat -----
+
+  async postMessage(user: UserRef, text: unknown, id: string, now: number): Promise<ChatMessage> {
+    const { meta } = await this.requireMember(user.userId);
+    if (meta.archivedAt !== null) throw badRequest("This challenge has ended; chat is read-only");
+    const v = validateChatText(text);
+    if (!v.ok) throw badRequest(v.error);
+    const rl = slidingWindow(this.chatHistory.get(user.userId) ?? [], now, CHAT_RATE_LIMIT, CHAT_RATE_WINDOW_MS);
+    this.chatHistory.set(user.userId, rl.history);
+    if (!rl.allowed) throw new AppError(429, "Slow down - you're sending messages too quickly");
+    const msg: ChatMessage = { id, userId: user.userId, username: user.username, text: v.value, sentAt: now };
+    await this.store.put(chatKey(now, id), msg);
+    return msg;
+  }
+
+  /** Newest-last page of messages strictly older than `before` (a message sentAt). */
+  async listMessages(userId: string, before: number | null, limit = 50): Promise<ChatMessage[]> {
+    await this.requireMember(userId);
+    const capped = Math.min(Math.max(limit, 1), 200);
+    const rows = await this.store.list<ChatMessage>({
+      prefix: "msg:",
+      reverse: true,
+      limit: capped,
+      ...(before !== null ? { end: chatKey(before, "") } : {}),
+    });
+    return rows.map(([, m]) => m).reverse();
+  }
+
+  async isMember(userId: string): Promise<boolean> {
+    return (await this.members()).some((m) => m.userId === userId);
+  }
+}
+
+export function chatKey(sentAt: number, id: string): string {
+  return `msg:${String(sentAt).padStart(15, "0")}:${id}`;
+}
+
+function toPublicEntry(e: StoredGroupEntry): GroupEntry {
+  const { shareNote: _shareNote, ...rest } = e;
+  return rest;
+}

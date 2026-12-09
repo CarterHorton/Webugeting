@@ -1,0 +1,56 @@
+# Security notes
+
+PCI-DSS is out of scope: there are no card or bank connections. The app still stores personal financial data, so:
+
+## Encryption at rest: AES-256-GCM
+- `MASTER_KEY` (32 random bytes, Worker secret) is the root. It is never used directly.
+- HKDF-SHA256 derives **one AES-256-GCM key per Durable Object** (`do:<namespace>:<id>`) plus purpose keys (email index, Google index, pending-signup cookie, OAuth state).
+- `EncryptedStore` encrypts **every value** before it reaches Durable Object storage, with a fresh 96-bit IV each time. The storage key is bound as AAD, so values can't be swapped between slots without detection.
+- Storage **key names** are plaintext (needed for prefix and range listing). They hold only random ids, dates, timestamps and public usernames.
+- Verified locally: the on-disk SQLite files contain no plaintext emails, notes, chat, group names or password hashes.
+- **Rotation:** changing `MASTER_KEY` makes existing data unreadable. Rotation needs a re-encryption migration (not built yet).
+
+## Passwords
+- Strength rules are in `shared/password.ts`, enforced in both the browser and the Worker.
+- Hashed in the **Worker** with PBKDF2-HMAC-SHA256, 100,000 iterations (the Workers maximum), 16-byte salt. The Durable Object only receives the hash.
+- Constant-time comparison. A dummy hash is computed for unknown users so response timing doesn't reveal which accounts exist. One generic error message for all failures.
+- 5 failed attempts lock the account for 15 minutes.
+
+## Emails
+- Stored encrypted inside the user's Durable Object. Lookups use an HMAC-SHA256 **blind index**, so the registry never sees the address.
+- Never returned by the API (`/api/me` excludes it), and the email log fallback doesn't print addresses.
+
+## Sessions and CSRF
+- Session cookie: HMAC-signed, `HttpOnly; Secure; SameSite=Lax`, 7-day expiry. Signed with `SESSION_SECRET`.
+- Every state-changing request must carry `Origin == APP_ORIGIN`. WebSocket upgrades are Origin-checked too (prevents cross-site WebSocket hijacking).
+- `?next=` redirects only allow in-app paths.
+
+## Google OAuth
+- The OAuth handshake uses the **Arctic** library (`GoogleStrategy` in `worker/src/auth/strategies.ts`).
+- Authorization code flow with **PKCE** plus a signed, short-lived `state` cookie.
+- The user's identity comes from the ID token returned directly by Google's token endpoint over TLS. Its issuer and audience are checked, so tokens issued for other apps are refused.
+- Never auto-links to an existing account by email (that would allow account takeover). Linking requires being signed in.
+- Requires a verified Google email for new accounts.
+
+## In transit: TLS 1.3 + post-quantum key exchange
+TLS is terminated by Cloudflare. To require **TLS 1.3 only**, set it in the dashboard for your zone:
+SSL/TLS → Edge Certificates → **Minimum TLS Version: TLS 1.3**, and enable **Always Use HTTPS**.
+(`*.pages.dev` hostnames use Cloudflare's defaults; a custom domain is needed to pin the minimum version.) HSTS headers are sent by both the Worker and Pages (`web/public/_headers`).
+
+**Post-quantum readiness.** The "use multiple methods together" idea is called **hybrid key exchange**: each TLS 1.3 connection combines classical X25519 with the post-quantum **ML-KEM-768** (`X25519MLKEM768`). An attacker would have to break both to read the traffic. That protects chats and financial data against "harvest now, decrypt later" attacks.
+- Cloudflare enables this by default on visitor connections for all plans, including free. No code or config is needed. ([Cloudflare: PQC in products](https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-cloudflare-products/), [PQC GA announcement](https://blog.cloudflare.com/post-quantum-cryptography-ga/))
+- It only applies when the browser supports it: Chrome/Edge 131+, Firefox 132+, Safari 26+. Older browsers fall back to classical X25519.
+- Requiring TLS 1.3 (above) matters, because the hybrid exchange only exists in TLS 1.3.
+- Everything behind the edge (Pages → Worker → Durable Objects) runs inside Cloudflare over service bindings, not the public internet. Outbound calls (Google, the email provider) depend on those servers supporting post-quantum key exchange.
+- **How to verify after deploying:** open the site in Chrome → DevTools → Security tab → the connection should show key exchange `X25519MLKEM768`.
+- **Not yet post-quantum:** the certificates (signatures) that prove the site's identity. Browsers don't support post-quantum certificates yet, and Cloudflare will switch them when they do. Signatures only need to resist attacks *at connection time*, so this doesn't enable harvest-now-decrypt-later.
+- **At rest:** AES-256-GCM and HMAC-SHA256 are already considered quantum-resistant at these key sizes (Grover's algorithm only halves the effective strength, leaving ~128-bit security).
+
+## Access control
+- Group data is returned only to members. Non-members get 404 (not 403), so group ids can't be probed.
+- Invite codes are 96-bit random and can be reset by the owner. Only the owner sees the code.
+- Public profiles pass through one filter (`shared/privacy.ts → toPublicProfile`). Everything defaults to hidden.
+- The API Worker has `workers_dev = false`, so it is reachable only through the Pages service binding.
+
+## Known gaps (see QUESTIONS.md)
+No password reset or email verification yet (both need an email provider). No server-side session revocation. No account deletion or export. No chat moderation tools. Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
