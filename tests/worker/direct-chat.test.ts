@@ -46,4 +46,14 @@ describe("direct messages", () => {
     await inbox.markRead(bob.userId);
     expect((await inbox.list())[0]?.unread).toBe(0);
   });
+
+  it("forgets a deleted person's conversation, and won't write for a missing account", async () => {
+    const inbox = new InboxService((await makeStore()).store);
+    await inbox.touch(bob, t0, true);
+    await inbox.touch(eve, t0, true);
+    await inbox.forget(bob.userId);
+    expect((await inbox.list()).map((c) => c.username)).toEqual(["eve"]);
+    const ghost = new InboxService((await makeStore()).store, async () => false);
+    await expectAppError(ghost.touch(bob, t0, true), 404);
+  });
 });

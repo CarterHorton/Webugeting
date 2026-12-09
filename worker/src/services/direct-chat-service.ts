@@ -62,7 +62,16 @@ export class DirectChatService {
 
 /** A user's direct-message inbox, kept in their own encrypted Durable Object. */
 export class InboxService {
-  constructor(private readonly store: EncryptedStore) {}
+  /** `exists` guards writes, so nothing is ever stored under a deleted (or unknown) user's id. */
+  constructor(
+    private readonly store: EncryptedStore,
+    private readonly exists: () => Promise<boolean> = async () => true,
+  ) {}
+
+  private async save(rows: Conversation[]): Promise<void> {
+    if (!(await this.exists())) throw notFound("User not found");
+    await this.store.put("inbox", rows);
+  }
 
   private async all(): Promise<Conversation[]> {
     return (await this.store.get<Conversation[]>("inbox")) ?? [];
@@ -82,7 +91,12 @@ export class InboxService {
     } else {
       rows.push({ userId: peer.userId, username: peer.username, lastAt: at, unread: fromPeer ? 1 : 0 });
     }
-    await this.store.put("inbox", rows);
+    await this.save(rows);
+  }
+
+  /** Removes the conversation row for a deleted user. */
+  async forget(peerId: string): Promise<void> {
+    await this.save((await this.all()).filter((c) => c.userId !== peerId));
   }
 
   async markRead(peerId: string): Promise<void> {
@@ -90,6 +104,6 @@ export class InboxService {
     const row = rows.find((c) => c.userId === peerId);
     if (!row || row.unread === 0) return;
     row.unread = 0;
-    await this.store.put("inbox", rows);
+    await this.save(rows);
   }
 }

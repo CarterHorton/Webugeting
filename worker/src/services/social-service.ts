@@ -18,7 +18,14 @@ export type OutgoingCheck = "ok" | "already-friends" | "they-asked";
 /** What the recipient's object did with a request. "ignored" is never revealed to the sender. */
 export type IncomingResult = "pending" | "ignored" | "friends";
 
-type State = Record<"friends" | "incoming" | "outgoing" | "blocked", PersonRef[]> & { groupInvites: GroupInvite[] };
+type State = Record<"friends" | "incoming" | "outgoing" | "blocked", PersonRef[]> & {
+  groupInvites: GroupInvite[];
+  /**
+   * Ids of people who blocked this user. Never shown to anyone; it exists only so that
+   * deleting this account can remove it from their block lists too.
+   */
+  blockedBy: string[];
+};
 
 const has = (list: readonly PersonRef[], userId: string) => list.some((p) => p.userId === userId);
 const without = (list: readonly PersonRef[], userId: string) => list.filter((p) => p.userId !== userId);
@@ -31,7 +38,11 @@ const without = (list: readonly PersonRef[], userId: string) => list.filter((p) 
  * own state, so a user's object is the only authority on who they have blocked.
  */
 export class SocialService {
-  constructor(private readonly store: EncryptedStore) {}
+  /** `exists` guards writes, so nothing is ever stored under a deleted (or unknown) user's id. */
+  constructor(
+    private readonly store: EncryptedStore,
+    private readonly exists: () => Promise<boolean> = async () => true,
+  ) {}
 
   private async state(): Promise<State> {
     // Fresh arrays every time: the lists are mutated in place before saving.
@@ -42,11 +53,13 @@ export class SocialService {
       outgoing: s?.outgoing ?? [],
       blocked: s?.blocked ?? [],
       groupInvites: s?.groupInvites ?? [],
+      blockedBy: s?.blockedBy ?? [],
     };
   }
 
-  private save(s: State): Promise<void> {
-    return this.store.put("social", s);
+  private async save(s: State): Promise<void> {
+    if (!(await this.exists())) throw notFound("User not found");
+    await this.store.put("social", s);
   }
 
   async summary(): Promise<SocialSummary> {
@@ -200,6 +213,39 @@ export class SocialService {
       if (s.blocked.length >= 1000) throw new AppError(400, "Block list is full");
       s.blocked.push({ ...target, at: now });
     }
+    await this.save(s);
+  }
+
+  async noteBlockedBy(userId: string): Promise<void> {
+    const s = await this.state();
+    if (!s.blockedBy.includes(userId)) s.blockedBy.push(userId);
+    await this.save(s);
+  }
+
+  async removeBlockedBy(userId: string): Promise<void> {
+    const s = await this.state();
+    s.blockedBy = s.blockedBy.filter((id) => id !== userId);
+    await this.save(s);
+  }
+
+  // ----- account deletion -----
+
+  /** Everyone whose own social state mentions this user, so deletion can clean it up. */
+  async connectedUserIds(): Promise<string[]> {
+    const s = await this.state();
+    const ids = [...s.friends, ...s.incoming, ...s.outgoing, ...s.blocked].map((p) => p.userId);
+    return [...new Set([...ids, ...s.blockedBy])];
+  }
+
+  /** Removes every mention of a deleted user from this user's lists. */
+  async forget(userId: string): Promise<void> {
+    const s = await this.state();
+    s.friends = without(s.friends, userId);
+    s.incoming = without(s.incoming, userId);
+    s.outgoing = without(s.outgoing, userId);
+    s.blocked = without(s.blocked, userId);
+    s.groupInvites = s.groupInvites.filter((i) => i.fromUserId !== userId);
+    s.blockedBy = s.blockedBy.filter((id) => id !== userId);
     await this.save(s);
   }
 

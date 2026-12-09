@@ -4,7 +4,17 @@ import { badRequest } from "../errors";
 /** The slice of a user's SocialService the two-sided flows need (a Durable Object stub in production). */
 export type SocialPort = Pick<
   SocialService,
-  "checkOutgoing" | "receiveRequest" | "recordOutgoing" | "acceptIncoming" | "confirmAccepted" | "sever" | "removeIncoming" | "block"
+  | "checkOutgoing"
+  | "receiveRequest"
+  | "recordOutgoing"
+  | "acceptIncoming"
+  | "confirmAccepted"
+  | "sever"
+  | "removeIncoming"
+  | "block"
+  | "unblock"
+  | "noteBlockedBy"
+  | "removeBlockedBy"
 >;
 
 export type RequestStatus = "requested" | "friends";
@@ -45,4 +55,10 @@ export async function severFriendship(meId: string, mine: SocialPort, themId: st
 export async function blockUser(me: Person, mine: SocialPort, them: Person, theirs: SocialPort, now: number): Promise<void> {
   await mine.block(me.userId, them, now);
   await theirs.sever(me.userId);
+  await theirs.noteBlockedBy(me.userId);
+}
+
+export async function unblockUser(meId: string, mine: SocialPort, themId: string, theirs: SocialPort): Promise<void> {
+  await mine.unblock(themId);
+  await theirs.removeBlockedBy(meId);
 }

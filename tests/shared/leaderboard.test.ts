@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWeeklySnapshot, rankMembers, topCategories } from "../../shared/leaderboard";
+import { buildWeeklySnapshot, rankMembers, removeFromSnapshot, topCategories } from "../../shared/leaderboard";
 
 const members = [
   { userId: "u1", username: "alice" },
@@ -66,5 +66,37 @@ describe("buildWeeklySnapshot", () => {
       { categoryId: "delivery", totalCents: 2500 },
       { categoryId: "freelance", totalCents: 2000 },
     ]);
+  });
+});
+
+describe("removeFromSnapshot", () => {
+  const members = [
+    { userId: "u1", username: "alice" },
+    { userId: "u2", username: "bob" },
+    { userId: "u3", username: "cara" },
+  ];
+  const entries = [
+    { userId: "u1", amountCents: 900, categoryId: "delivery", date: "2026-12-07" },
+    { userId: "u2", amountCents: 500, categoryId: "tutoring", date: "2026-12-07" },
+    { userId: "u3", amountCents: 500, categoryId: "tutoring", date: "2026-12-08" },
+  ];
+
+  it("drops the person, re-ranks the rest and recomputes categories without their money", () => {
+    const snap = buildWeeklySnapshot("2026-12-06", members, entries, 1);
+    const after = removeFromSnapshot(snap, "u1", entries.filter((e) => e.userId !== "u1"));
+    expect(after.weekly.map((r) => [r.username, r.rank, r.totalCents])).toEqual([["bob", 1, 500], ["cara", 1, 500]]);
+    expect(after.cumulative.some((r) => r.userId === "u1")).toBe(false);
+    expect(after.leaders.map((l) => l.username)).toEqual(["bob", "cara"]);
+    expect(after.weeklyCategories).toEqual([{ categoryId: "tutoring", totalCents: 1000 }]);
+    expect(JSON.stringify(after)).not.toContain("alice");
+    expect(after.publishedAt).toBe(snap.publishedAt);
+  });
+
+  it("keeps the snapshot's scoring (profit)", () => {
+    const withCosts = [{ ...entries[1]!, expenseCents: 400 }, entries[2]!];
+    const snap = buildWeeklySnapshot("2026-12-06", members, [...withCosts, entries[0]!], 1, false, "profit");
+    const after = removeFromSnapshot(snap, "u1", withCosts);
+    expect(after.weeklyCategories).toEqual([{ categoryId: "tutoring", totalCents: 600 }]);
+    expect(after.leaders.map((l) => l.username)).toEqual(["cara"]);
   });
 });

@@ -1,5 +1,5 @@
 import { validateCustomCategory, type Category } from "../../../shared/categories";
-import { buildWeeklySnapshot, metricFor, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
+import { buildWeeklySnapshot, metricFor, removeFromSnapshot, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { addDays, isEntryDateLocked, latestPublishableWeek, toIsoDate, weekIdForDate } from "../../../shared/time";
 import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupStatus, GroupSummary } from "../../../shared/types";
 import { GROUP_MAX_MEMBERS, slidingWindow, validateChatText, validateEntryInput } from "../../../shared/validation";
@@ -324,6 +324,52 @@ export class GroupService {
       memberIds: members.map((m) => m.userId),
       done: meta.archivedAt !== null && meta.lastPublishedWeek === lastWeek,
     };
+  }
+
+  // ----- account deletion -----
+
+  /**
+   * Removes every trace of `userId` from this group: membership, entries, chat messages,
+   * and their rows in published leaderboards (the rest are re-ranked). If they owned the
+   * group, the longest-standing member takes over. If nobody is left, the group's data is
+   * deleted entirely and `empty` is true so the caller can wipe the object and its invite.
+   * Safe to repeat.
+   */
+  async purgeUser(userId: string): Promise<{ empty: boolean; inviteCode: string | null }> {
+    const meta = await this.store.get<GroupMeta>("meta");
+    if (!meta) return { empty: true, inviteCode: null };
+    const members = (await this.members()).filter((m) => m.userId !== userId);
+
+    for (const [key, e] of await this.store.list<StoredGroupEntry>({ prefix: "entry:" })) {
+      if (e.userId === userId) await this.store.delete(key);
+    }
+    for (const [key, m] of await this.store.list<ChatMessage>({ prefix: "msg:" })) {
+      if (m.userId === userId) await this.store.delete(key);
+    }
+
+    if (members.length === 0) {
+      const all = await this.store.list<unknown>({});
+      for (const [key] of all) await this.store.delete(key);
+      return { empty: true, inviteCode: meta.inviteCode };
+    }
+
+    const remaining = await this.allEntries();
+    for (const [key, snap] of await this.store.list<WeeklySnapshot>({ prefix: "snap:" })) {
+      await this.store.put(key, removeFromSnapshot(snap, userId, remaining));
+    }
+    const final = await this.store.get<WeeklySnapshot>("final");
+    if (final) await this.store.put("final", removeFromSnapshot(final, userId, remaining));
+
+    if (meta.ownerId === userId) {
+      const heir = [...members].sort((a, b) => a.joinedAt - b.joinedAt)[0] as GroupMember;
+      meta.ownerId = heir.userId;
+      await this.store.put("meta", meta);
+    }
+    await this.store.put(
+      "members",
+      members.map((m) => ({ ...m, role: m.userId === meta.ownerId ? "owner" : "member" }) satisfies GroupMember),
+    );
+    return { empty: false, inviteCode: null };
   }
 
   // ----- chat -----

@@ -19,7 +19,7 @@ import { AppError, badRequest, unwrap } from "./errors";
 import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
 import { RESET_TTL_MS } from "./services/password-reset";
-import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, type SocialPort } from "./services/friend-flows";
+import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, unblockUser, type SocialPort } from "./services/friend-flows";
 import { directChatName } from "./services/direct-chat-service";
 import type { IncomingResult, Person } from "./services/social-service";
 
@@ -458,6 +458,9 @@ function socialPort(env: Env, userId: string): SocialPort {
     sever: (id: string) => unwrap(u.sever(id)),
     removeIncoming: (id: string) => unwrap(u.removeIncoming(id)),
     block: (meId: string, target: Person, now: number) => unwrap(u.block(meId, target, now)),
+    unblock: (id: string) => unwrap(u.unblock(id)),
+    noteBlockedBy: (id: string) => unwrap(u.noteBlockedBy(id)),
+    removeBlockedBy: (id: string) => unwrap(u.removeBlockedBy(id)),
   };
 }
 
@@ -544,7 +547,8 @@ router.on("GET", "/api/dms/:username/socket", async (ctx, params) => {
 
 router.on("DELETE", "/api/blocks/:userId", async (ctx, params) => {
   const s = await requireSession(ctx);
-  await unwrap(userObj(ctx.env, s.userId).unblock(requireId(params, "userId")));
+  const otherId = requireId(params, "userId");
+  await unblockUser(s.userId, socialPort(ctx.env, s.userId), otherId, socialPort(ctx.env, otherId));
   return json({ ok: true });
 });
 

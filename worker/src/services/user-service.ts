@@ -63,8 +63,8 @@ export class UserService {
   private readonly resets: PasswordResetService;
 
   constructor(private readonly store: EncryptedStore) {
-    this.social = new SocialService(store);
-    this.inbox = new InboxService(store);
+    this.social = new SocialService(store, () => this.isActive());
+    this.inbox = new InboxService(store, () => this.isActive());
     this.resets = new PasswordResetService(store);
   }
 

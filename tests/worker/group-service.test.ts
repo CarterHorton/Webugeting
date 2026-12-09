@@ -96,7 +96,47 @@ describe("GroupService", () => {
     await expectAppError(g2.addEntry(alice, entry("t2", "2026-12-01", 100), at("2026-12-01T20:00:00Z")), 400);
   });
 
-  describe("friend invites", () => {
+  describe("account deletion", () => {
+    it("removes the person's membership, entries, messages and leaderboard rows", async () => {
+      await g.join(bob, "invite-code-1", created);
+      await g.addEntry(alice, entry("a1", "2026-12-01", 900, { note: "alice's secret" }), created);
+      await g.addEntry(bob, entry("b1", "2026-12-01", 500), created);
+      await g.postMessage(alice, "from alice", "m1", created);
+      await g.postMessage(bob, "from bob", "m2", created + 1);
+      await g.tick(at("2026-12-06T09:00:00Z"));
+
+      expect(await g.purgeUser(bob.userId)).toEqual({ empty: false, inviteCode: null });
+      const detail = await g.detail(alice.userId, created);
+      expect(detail.members.map((m) => m.username)).toEqual(["alice"]);
+      expect((await g.listEntries(alice.userId)).map((e) => e.id)).toEqual(["a1"]);
+      expect((await g.listMessages(alice.userId, null)).map((m) => m.text)).toEqual(["from alice"]);
+      const { weeks } = await g.snapshots(alice.userId);
+      expect(JSON.stringify(weeks)).not.toContain("bob");
+      expect(weeks[0]?.weekly.map((r) => [r.username, r.rank])).toEqual([["alice", 1]]);
+    });
+
+    it("hands ownership to the longest-standing member", async () => {
+      await g.join(bob, "invite-code-1", created + 1);
+      await g.join(eve, "invite-code-1", created + 2);
+      await g.purgeUser(alice.userId);
+      const detail = await g.detail(bob.userId, created);
+      expect(detail.ownerId).toBe(bob.userId);
+      expect(detail.members.find((m) => m.userId === bob.userId)?.role).toBe("owner");
+      expect(detail.inviteCode).toBe("invite-code-1");
+    });
+
+    it("deletes the whole group when the last member goes", async () => {
+      const { raw, store } = await makeStore();
+      const solo = new GroupService(store);
+      await solo.create({ id: "g2", name: "Solo", description: "", startDate: "2026-12-01", endDate: "2026-12-22", inviteCode: "invite-code-2", owner: alice, now: created });
+      await solo.addEntry(alice, entry("x1", "2026-12-01", 100), created);
+      expect(await solo.purgeUser(alice.userId)).toEqual({ empty: true, inviteCode: "invite-code-2" });
+      expect(raw.data.size).toBe(0);
+      expect(await solo.purgeUser(alice.userId)).toEqual({ empty: true, inviteCode: null }); // repeatable
+    });
+  });
+
+    describe("friend invites", () => {
     it("members can invite someone who isn't in the group yet", async () => {
       expect(await g.checkFriendInvite(alice.userId, bob.userId, created)).toEqual({ groupId: "g1", groupName: "Winter Hustle" });
       await expectAppError(g.checkFriendInvite(eve.userId, bob.userId, created), 404); // eve isn't a member

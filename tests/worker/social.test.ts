@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { AppError } from "../../worker/src/errors";
-import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship } from "../../worker/src/services/friend-flows";
+import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, unblockUser } from "../../worker/src/services/friend-flows";
 import { SocialService } from "../../worker/src/services/social-service";
 import { makeStore } from "./helpers";
 
@@ -122,7 +122,35 @@ describe("friends and blocking", () => {
     });
   });
 
-  it("can't block yourself", async () => {
+  describe("account deletion support", () => {
+    it("the blocked person's account quietly records who blocked them, until unblocked", async () => {
+      await blockUser(alice, a, bob, b, now);
+      expect(await b.connectedUserIds()).toEqual([alice.userId]);
+      expect(JSON.stringify(await b.summary())).not.toContain(alice.userId); // never shown
+      await unblockUser(alice.userId, a, bob.userId, b);
+      expect(await b.connectedUserIds()).toEqual([]);
+    });
+
+    it("forget removes every mention of a deleted user", async () => {
+      await sendFriendRequest(alice, a, bob, b, now);
+      await acceptFriendRequest(bob, b, alice.userId, a, now);
+      await b.receiveGroupInvite({ groupId: "g1", groupName: "G", fromUserId: alice.userId, fromUsername: "alice", at: now });
+      await blockUser(bob, b, alice, a, now); // also gives alice a blockedBy entry
+      await b.forget(alice.userId);
+      await a.forget(bob.userId);
+      expect(JSON.stringify(await b.summary())).not.toContain(alice.userId);
+      expect(await a.connectedUserIds()).toEqual([]);
+      expect(await b.connectedUserIds()).toEqual([]);
+    });
+
+    it("never writes for an account that doesn't exist", async () => {
+      const ghost = new SocialService((await makeStore("ghost")).store, async () => false);
+      await expectAppError(ghost.receiveRequest(alice, now), 404);
+      await expectAppError(ghost.noteBlockedBy(alice.userId), 404);
+    });
+  });
+
+    it("can't block yourself", async () => {
     await expectAppError(blockUser(alice, a, alice, a, now), 400);
   });
 });

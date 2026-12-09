@@ -97,6 +97,8 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async removeIncoming(id: string) { return capture(async () => (await this.social()).removeIncoming(id)); }
   async block(meId: string, target: Person, now: number) { return capture(async () => (await this.social()).block(meId, target, now)); }
   async unblock(id: string) { return capture(async () => (await this.social()).unblock(id)); }
+  async noteBlockedBy(id: string) { return capture(async () => (await this.social()).noteBlockedBy(id)); }
+  async removeBlockedBy(id: string) { return capture(async () => (await this.social()).removeBlockedBy(id)); }
   async receiveGroupInvite(i: GroupInvite) { return capture(async () => (await this.social()).receiveGroupInvite(i)); }
   async getGroupInvite(groupId: string) { return capture(async () => (await this.social()).getGroupInvite(groupId)); }
   async removeGroupInvite(groupId: string) { return capture(async () => (await this.social()).removeGroupInvite(groupId)); }
