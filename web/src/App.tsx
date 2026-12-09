@@ -16,6 +16,7 @@ import { Register } from "./pages/Register";
 import { ResetPassword } from "./pages/ResetPassword";
 import { Settings } from "./pages/Settings";
 import { Admin } from "./pages/Admin";
+import { Wordmark } from "./components/Logo";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
@@ -31,8 +32,8 @@ export function App() {
   return (
     <>
       <header className="topbar">
-        <Link to="/" className="brand">
-          WeBudgeting
+        <Link to="/" className="brand" aria-label="WeBudgeting home">
+          <Wordmark />
         </Link>
         <nav>
           {me ? (
