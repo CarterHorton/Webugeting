@@ -96,6 +96,27 @@ describe("GroupService", () => {
     await expectAppError(g2.addEntry(alice, entry("t2", "2026-12-01", 100), at("2026-12-01T20:00:00Z")), 400);
   });
 
+  describe("friend invites", () => {
+    it("members can invite someone who isn't in the group yet", async () => {
+      expect(await g.checkFriendInvite(alice.userId, bob.userId, created)).toEqual({ groupId: "g1", groupName: "Winter Hustle" });
+      await expectAppError(g.checkFriendInvite(eve.userId, bob.userId, created), 404); // eve isn't a member
+      await g.join(bob, "invite-code-1", created);
+      await expectAppError(g.checkFriendInvite(alice.userId, bob.userId, created), 409);
+    });
+
+    it("joining by invite needs the inviter to still be a member", async () => {
+      expect((await g.joinByFriendInvite(bob, alice.userId, created)).memberCount).toBe(2);
+      expect((await g.joinByFriendInvite(bob, alice.userId, created)).memberCount).toBe(2); // idempotent
+      await expectAppError(g.joinByFriendInvite(eve, "u-stranger", created), 400);
+    });
+
+    it("can't invite into or join an archived group", async () => {
+      const later = at("2026-12-23T12:00:00Z");
+      await expectAppError(g.checkFriendInvite(alice.userId, bob.userId, later), 400);
+      await expectAppError(g.joinByFriendInvite(bob, alice.userId, later), 400);
+    });
+  });
+
   describe("expense tracking", () => {
     async function profitGroup() {
       const pg = new GroupService((await makeStore()).store);

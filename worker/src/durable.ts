@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { PrivacySettings } from "../../shared/privacy";
-import type { PrivateEntry } from "../../shared/types";
+import type { GroupInvite, PrivateEntry } from "../../shared/types";
 import { deriveAesKey, importMasterKey } from "./crypto/keys";
 import { randomId } from "./crypto/encoding";
 import type { Env } from "./env";
@@ -91,6 +91,9 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async removeIncoming(id: string) { return capture(async () => (await this.social()).removeIncoming(id)); }
   async block(meId: string, target: Person, now: number) { return capture(async () => (await this.social()).block(meId, target, now)); }
   async unblock(id: string) { return capture(async () => (await this.social()).unblock(id)); }
+  async receiveGroupInvite(i: GroupInvite) { return capture(async () => (await this.social()).receiveGroupInvite(i)); }
+  async getGroupInvite(groupId: string) { return capture(async () => (await this.social()).getGroupInvite(groupId)); }
+  async removeGroupInvite(groupId: string) { return capture(async () => (await this.social()).removeGroupInvite(groupId)); }
 
   // ----- direct-message inbox -----
   async listConversations() { return capture(async () => (await this.service()).inbox.list()); }
@@ -174,6 +177,12 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
       // Someone who left must stop receiving the group's chat immediately.
       for (const ws of this.ctx.getWebSockets(userId)) ws.close(4004, "Left group");
     });
+  }
+  async checkFriendInvite(inviterId: string, targetId: string, now: number) {
+    return capture(async () => (await this.service()).checkFriendInvite(inviterId, targetId, now));
+  }
+  async joinByFriendInvite(u: UserRef, inviterId: string, now: number) {
+    return capture(async () => (await this.service()).joinByFriendInvite(u, inviterId, now));
   }
   async rotateInvite(userId: string, code: string) { return capture(async () => (await this.service()).rotateInvite(userId, code)); }
   async setTrackExpenses(userId: string, on: boolean, now: number) { return capture(async () => (await this.service()).setTrackExpenses(userId, on, now)); }

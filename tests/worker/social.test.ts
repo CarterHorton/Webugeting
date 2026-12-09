@@ -98,6 +98,30 @@ describe("friends and blocking", () => {
     expect(await sendFriendRequest(alice, a, bob, b, now)).toBe("requested");
   });
 
+  describe("challenge invites", () => {
+    const invite = { groupId: "g1", groupName: "Winter Hustle", fromUserId: alice.userId, fromUsername: "alice", at: now };
+
+    it("only friends can invite, and a repeat invite replaces the old one", async () => {
+      await expectAppError(b.receiveGroupInvite(invite), 403);
+      await sendFriendRequest(alice, a, bob, b, now);
+      await acceptFriendRequest(bob, b, alice.userId, a, now);
+      await b.receiveGroupInvite(invite);
+      await b.receiveGroupInvite({ ...invite, at: now + 1 });
+      expect((await b.summary()).groupInvites).toEqual([{ ...invite, at: now + 1 }]);
+      expect(await b.getGroupInvite("g1")).toMatchObject({ fromUsername: "alice" });
+      await b.removeGroupInvite("g1");
+      await expectAppError(b.getGroupInvite("g1"), 404);
+    });
+
+    it("blocking the inviter drops their pending invites", async () => {
+      await sendFriendRequest(alice, a, bob, b, now);
+      await acceptFriendRequest(bob, b, alice.userId, a, now);
+      await b.receiveGroupInvite(invite);
+      await blockUser(bob, b, alice, a, now);
+      expect((await b.summary()).groupInvites).toEqual([]);
+    });
+  });
+
   it("can't block yourself", async () => {
     await expectAppError(blockUser(alice, a, alice, a, now), 400);
   });

@@ -107,6 +107,16 @@ export interface SocialSummary {
   /** Requests you sent that are still waiting. */
   outgoing: PersonRef[];
   blocked: PersonRef[];
+  /** Challenges friends have invited you to. */
+  groupInvites: GroupInvite[];
+}
+
+export interface GroupInvite {
+  groupId: string;
+  groupName: string;
+  fromUserId: string;
+  fromUsername: string;
+  at: number;
 }
 
 /** One row of the direct-message inbox. */

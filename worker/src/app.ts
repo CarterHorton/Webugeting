@@ -605,6 +605,40 @@ router.on("POST", "/api/invites/:code/join", async (ctx, params) => {
   return json(summary);
 });
 
+// ----- inviting friends -----
+
+router.on("POST", "/api/groups/:id/invite-friend", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const groupId = requireId(params, "id");
+  const body = await readJson(ctx.request);
+  const targetId = typeof body.userId === "string" && ID_RE.test(body.userId) ? body.userId : null;
+  if (!targetId) throw badRequest("Choose a friend to invite");
+  if (!(await unwrap(userObj(ctx.env, s.userId).isFriend(targetId)))) throw new AppError(403, "You can only invite friends");
+  const { groupName } = await unwrap(groupObj(ctx.env, groupId).checkFriendInvite(s.userId, targetId, ctx.now));
+  // The friend's own object re-checks the friendship before storing the invite.
+  await unwrap(
+    userObj(ctx.env, targetId).receiveGroupInvite({ groupId, groupName, fromUserId: s.userId, fromUsername: s.username, at: ctx.now }),
+  );
+  return json({ ok: true }, { status: 201 });
+});
+
+router.on("POST", "/api/me/group-invites/:groupId/accept", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const groupId = requireId(params, "groupId");
+  const user = userObj(ctx.env, s.userId);
+  const invite = await unwrap(user.getGroupInvite(groupId));
+  const summary = await unwrap(groupObj(ctx.env, groupId).joinByFriendInvite(me(s), invite.fromUserId, ctx.now));
+  await unwrap(user.addGroup({ id: groupId, name: summary.name }));
+  await unwrap(user.removeGroupInvite(groupId));
+  return json(summary);
+});
+
+router.on("DELETE", "/api/me/group-invites/:groupId", async (ctx, params) => {
+  const s = requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).removeGroupInvite(requireId(params, "groupId")));
+  return json({ ok: true });
+});
+
 // ----- global -----
 
 router.on("GET", "/api/global/top-categories", async (ctx) => {

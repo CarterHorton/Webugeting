@@ -102,7 +102,7 @@ describe("EntryForm expenses", () => {
 
 describe("relationTo", () => {
   const p = (username: string) => ({ userId: `id-${username}`, username, at: 0 });
-  const social = { friends: [p("fran")], incoming: [p("ivy")], outgoing: [p("otto")], blocked: [p("bea"), p("fran")] };
+  const social = { friends: [p("fran")], incoming: [p("ivy")], outgoing: [p("otto")], blocked: [p("bea"), p("fran")], groupInvites: [] };
 
   it("names how someone relates to you, with blocks winning", () => {
     expect(relationTo(social, "ivy")).toBe("incoming");

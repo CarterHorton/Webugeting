@@ -173,6 +173,21 @@ check("blocked request is dropped", r.data?.incoming?.length === 0 && r.data?.bl
 r = await a("/friends/requests", { body: { username: `nobody${s}` } });
 check("unknown username 404", r.status === 404);
 
+// ----- inviting friends to a challenge -----
+const bobId = (await a("/me/social")).data?.friends?.[0]?.userId;
+r = await a(`/groups/${gid}/invite-friend`, { body: { userId: bobId } });
+check("can't invite someone already in the group", r.status === 409);
+r = await a(`/groups/${pgid}/invite-friend`, { body: { userId: bobId } });
+check("invite a friend to a challenge", r.status === 201, JSON.stringify(r.data));
+r = await b("/me/social");
+check("friend sees the invite", r.data?.groupInvites?.[0]?.groupId === pgid, JSON.stringify(r.data?.groupInvites));
+r = await b(`/me/group-invites/${pgid}/accept`, { body: {} });
+check("accepting the invite joins the group", r.status === 200 && r.data.memberCount === 2, JSON.stringify(r.data));
+r = await b("/me/social");
+check("accepted invite is cleared", r.data?.groupInvites?.length === 0);
+r = await c(`/groups/${pgid}/invite-friend`, { body: { userId: bobId } });
+check("only friends can be invited", r.status === 403, String(r.status));
+
 // ----- direct messages -----
 r = await a(`/dms/bob${s}/messages`, { body: { text: "hey friend" } });
 check("friends can DM", r.status === 201 && r.data.text === "hey friend", JSON.stringify(r.data));

@@ -8,6 +8,8 @@ import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 import { CategoryBars } from "../components/CategoryBars";
+import { InvitesCard } from "../components/InvitesCard";
+import { useSocial } from "../lib/social";
 import { categoryBreakdown, localToday } from "../lib/stats";
 
 export function Dashboard() {
@@ -16,6 +18,7 @@ export function Dashboard() {
   const [details, setDetails] = useState<GroupDetail[]>([]);
   const [entries, setEntries] = useState<PrivateEntry[]>([]);
   const [loadError, setLoadError] = useState("");
+  const { social, reload: reloadSocial } = useSocial();
 
   const load = useCallback(async () => {
     try {
@@ -53,6 +56,7 @@ export function Dashboard() {
     <>
       <h1>Hey @{me?.username}</h1>
       {loadError && <p className="error">{loadError}</p>}
+      <InvitesCard social={social} onChange={reloadSocial} />
       <div className="stats-row">
         <div className="stat">
           <span className="stat-value">{formatCents(weekTotal)}</span>

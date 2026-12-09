@@ -152,6 +152,30 @@ export class GroupService {
     return this.summary(now);
   }
 
+  /**
+   * May `inviterId` invite `targetId`? Checked before the invite is delivered.
+   * Returns what the invitee will see.
+   */
+  async checkFriendInvite(inviterId: string, targetId: string, now: number): Promise<{ groupId: string; groupName: string }> {
+    const { meta, members } = await this.requireMember(inviterId);
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    if (members.some((m) => m.userId === targetId)) throw conflict("They're already in this challenge");
+    if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
+    return { groupId: meta.id, groupName: meta.name };
+  }
+
+  /** Joins through a friend's invite instead of the link. The inviter must still be a member. */
+  async joinByFriendInvite(user: UserRef, inviterId: string, now: number): Promise<GroupSummary> {
+    const [meta, members] = await Promise.all([this.meta(), this.members()]);
+    if (members.some((m) => m.userId === user.userId)) return this.summary(now);
+    if (!members.some((m) => m.userId === inviterId)) throw badRequest("The friend who invited you has left this challenge");
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
+    members.push({ userId: user.userId, username: user.username, role: "member", joinedAt: now });
+    await this.store.put("members", members);
+    return this.summary(now);
+  }
+
   async leave(userId: string): Promise<void> {
     const { meta, members } = await this.requireMember(userId);
     if (meta.ownerId === userId && members.length > 1) {

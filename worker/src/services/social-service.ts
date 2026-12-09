@@ -1,4 +1,4 @@
-import type { PersonRef, SocialSummary } from "../../../shared/types";
+import type { GroupInvite, PersonRef, SocialSummary } from "../../../shared/types";
 import { AppError, badRequest, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 
@@ -6,6 +6,7 @@ export const MAX_FRIENDS = 500;
 export const MAX_OUTGOING_REQUESTS = 100;
 /** Past this many waiting requests, new ones are dropped instead of piling up (anti-spam). */
 export const MAX_INCOMING_REQUESTS = 200;
+export const MAX_GROUP_INVITES = 50;
 
 export interface Person {
   userId: string;
@@ -17,7 +18,7 @@ export type OutgoingCheck = "ok" | "already-friends" | "they-asked";
 /** What the recipient's object did with a request. "ignored" is never revealed to the sender. */
 export type IncomingResult = "pending" | "ignored" | "friends";
 
-type State = Record<"friends" | "incoming" | "outgoing" | "blocked", PersonRef[]>;
+type State = Record<"friends" | "incoming" | "outgoing" | "blocked", PersonRef[]> & { groupInvites: GroupInvite[] };
 
 const has = (list: readonly PersonRef[], userId: string) => list.some((p) => p.userId === userId);
 const without = (list: readonly PersonRef[], userId: string) => list.filter((p) => p.userId !== userId);
@@ -35,7 +36,13 @@ export class SocialService {
   private async state(): Promise<State> {
     // Fresh arrays every time: the lists are mutated in place before saving.
     const s = await this.store.get<Partial<State>>("social");
-    return { friends: s?.friends ?? [], incoming: s?.incoming ?? [], outgoing: s?.outgoing ?? [], blocked: s?.blocked ?? [] };
+    return {
+      friends: s?.friends ?? [],
+      incoming: s?.incoming ?? [],
+      outgoing: s?.outgoing ?? [],
+      blocked: s?.blocked ?? [],
+      groupInvites: s?.groupInvites ?? [],
+    };
   }
 
   private save(s: State): Promise<void> {
@@ -44,7 +51,7 @@ export class SocialService {
 
   async summary(): Promise<SocialSummary> {
     const s = await this.state();
-    return { friends: s.friends, incoming: s.incoming, outgoing: s.outgoing, blocked: s.blocked };
+    return { friends: s.friends, incoming: s.incoming, outgoing: s.outgoing, blocked: s.blocked, groupInvites: s.groupInvites };
   }
 
   async isFriend(userId: string): Promise<boolean> {
@@ -156,6 +163,30 @@ export class SocialService {
     await this.save(s);
   }
 
+  // ----- challenge invites from friends -----
+
+  /** Recipient side. Only friends may invite; a repeat invite to the same group refreshes it. */
+  async receiveGroupInvite(invite: GroupInvite): Promise<void> {
+    const s = await this.state();
+    if (!has(s.friends, invite.fromUserId)) throw new AppError(403, "You can only invite friends");
+    const rest = s.groupInvites.filter((i) => i.groupId !== invite.groupId);
+    if (rest.length >= MAX_GROUP_INVITES) throw badRequest("They have too many pending invites right now");
+    s.groupInvites = [...rest, invite];
+    await this.save(s);
+  }
+
+  async getGroupInvite(groupId: string): Promise<GroupInvite> {
+    const invite = (await this.state()).groupInvites.find((i) => i.groupId === groupId);
+    if (!invite) throw notFound("That invite no longer exists");
+    return invite;
+  }
+
+  async removeGroupInvite(groupId: string): Promise<void> {
+    const s = await this.state();
+    s.groupInvites = s.groupInvites.filter((i) => i.groupId !== groupId);
+    await this.save(s);
+  }
+
   // ----- blocking -----
 
   async block(meId: string, target: Person, now: number): Promise<void> {
@@ -164,6 +195,7 @@ export class SocialService {
     s.friends = without(s.friends, target.userId);
     s.incoming = without(s.incoming, target.userId);
     s.outgoing = without(s.outgoing, target.userId);
+    s.groupInvites = s.groupInvites.filter((i) => i.fromUserId !== target.userId);
     if (!has(s.blocked, target.userId)) {
       if (s.blocked.length >= 1000) throw new AppError(400, "Block list is full");
       s.blocked.push({ ...target, at: now });
