@@ -42,9 +42,9 @@ describe("cookies + CSRF", () => {
 
 describe("sessions", () => {
   it("round-trips through the cookie and expires", async () => {
-    const cookie = await createSessionCookie(SECRET, { userId: "u1", username: "alice" }, 1000, true);
+    const cookie = await createSessionCookie(SECRET, { userId: "u1", username: "alice", version: 3 }, 1000, true);
     const req = new Request("https://x/", { headers: { Cookie: cookie.split(";")[0]! } });
-    expect(await readSession(req, SECRET, 2000)).toEqual({ userId: "u1", username: "alice" });
+    expect(await readSession(req, SECRET, 2000)).toEqual({ userId: "u1", username: "alice", version: 3 });
     expect(await readSession(req, SECRET, 1000 + 8 * 24 * 3_600_000)).toBeNull();
     expect(await readSession(req, "t".repeat(40), 2000)).toBeNull();
   });

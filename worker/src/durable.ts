@@ -82,6 +82,9 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   }
   async setGoogleLinked(googleIndex: string) { return capture(async () => (await this.service()).setGoogleLinked(googleIndex)); }
   async isActive() { return capture(async () => (await this.service()).isActive()); }
+  async sessionVersion() { return capture(async () => (await this.service()).sessionVersion()); }
+  async isSessionValid(version: number) { return capture(async () => (await this.service()).isSessionValid(version)); }
+  async liveConnectionTargets() { return capture(async () => (await this.service()).liveConnectionTargets()); }
   async getNotificationEmail() { return capture(async () => (await this.service()).getNotificationEmail()); }
   async addEntry(e: PrivateEntry) { return capture(async () => (await this.service()).addEntry(e)); }
   async listEntries() { return capture(async () => (await this.service()).listEntries()); }
@@ -226,6 +229,11 @@ export class DirectChatDO extends EncryptedDurableObject<DirectChatService> {
     // Receive-only.
   }
 
+  /** Closes a signed-out user's live connections; the browser rechecks its session on SIGNED_OUT_CLOSE. */
+  async disconnectUser(userId: string) {
+    return capture(() => closeSockets(this.ctx, userId, SIGNED_OUT_CLOSE, "Signed out"));
+  }
+
   /** Account deletion: erases the whole conversation and disconnects both people. */
   async wipe() {
     return capture(async () => {
@@ -270,6 +278,10 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
       // Someone who left must stop receiving the group's chat immediately.
       for (const ws of this.ctx.getWebSockets(userId)) ws.close(4004, "Left group");
     });
+  }
+  /** Closes a signed-out user's live connections; the browser rechecks its session on SIGNED_OUT_CLOSE. */
+  async disconnectUser(userId: string) {
+    return capture(() => closeSockets(this.ctx, userId, SIGNED_OUT_CLOSE, "Signed out"));
   }
   async checkFriendInvite(inviterId: string, targetId: string, now: number) {
     return capture(async () => (await this.service()).checkFriendInvite(inviterId, targetId, now));
@@ -357,6 +369,19 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
       } catch {
         // Socket already closed; the runtime will clean it up.
       }
+    }
+  }
+}
+
+/** WebSocket close code telling the browser its session was ended elsewhere (see web Chat). */
+export const SIGNED_OUT_CLOSE = 4001;
+
+function closeSockets(ctx: DurableObjectState, tag: string, code: number, reason: string): void {
+  for (const ws of ctx.getWebSockets(tag)) {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // Already closing.
     }
   }
 }

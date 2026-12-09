@@ -10,6 +10,12 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Fired when a signed-in request is rejected with 401: the session ended elsewhere (password
+ * reset, account deleted, expired). AuthProvider listens and signs this screen out.
+ */
+export const SESSION_ENDED_EVENT = "hustle:session-ended";
+
 /** JSON fetch against the same-origin /api. Cookies carry the session; the browser adds Origin for CSRF checks. */
 export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -26,6 +32,8 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     data = null;
   }
   if (!res.ok) {
+    // /auth/* answers 401 for a wrong password at sign-in, which isn't a session ending.
+    if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SESSION_ENDED_EVENT));
     const e = (data ?? {}) as Partial<ApiErrorBody>;
     throw new ApiError(res.status, e.error ?? `Request failed (${res.status})`, e.details ?? []);
   }

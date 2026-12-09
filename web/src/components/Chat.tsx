@@ -22,6 +22,9 @@ export interface ChatProps {
   hiddenUserIds?: ReadonlySet<string>;
 }
 
+/** Matches SIGNED_OUT_CLOSE in worker/src/durable.ts. */
+const SIGNED_OUT_CLOSE = 4001;
+
 /**
  * Chat over a WebSocket to a Durable Object (wss:// = TLS in transit). History loads over
  * REST; new messages arrive live. Sending falls back to POST when the socket is down.
@@ -66,6 +69,12 @@ export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOn
       sock.onclose = (ev) => {
         setConnected(false);
         if (cancelled || ev.code === 4004) return;
+        if (ev.code === SIGNED_OUT_CLOSE) {
+          // Sessions were ended (e.g. a password reset). If this one was among them, the 401
+          // signs the screen out; if not (it's the device that reset), just reconnect.
+          api("/me").then(connect, () => undefined);
+          return;
+        }
         timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** retry++));
       };
     };

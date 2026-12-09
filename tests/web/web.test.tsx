@@ -200,3 +200,33 @@ describe("deleting the account in the app", () => {
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
   });
 });
+
+describe("a session ended elsewhere", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("signs this screen out as soon as any request gets a 401", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0 };
+    let revoked = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (revoked) return reply({ error: "Please sign in" }, 401);
+        if (url === "/api/me") return reply(me);
+        if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("heading", { name: "Settings" });
+    revoked = true; // e.g. the password was reset on another device
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+  });
+});

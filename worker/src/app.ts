@@ -75,12 +75,13 @@ const isSecure = (env: Env) => env.APP_ORIGIN.startsWith("https://");
 const ID_RE = /^[A-Za-z0-9_-]{10,64}$/;
 
 /**
- * The signed cookie proves who the user was; the account must also still exist, so
- * deleting an account ends every session for it at once (on every device).
+ * The signed cookie proves who the user was. The account must also still exist and the
+ * cookie's session version must be current, so deleting the account or resetting the
+ * password ends every older session at once, on every device.
  */
 async function requireSession(ctx: Ctx): Promise<Session> {
   if (!ctx.session) throw new AppError(401, "Please sign in");
-  if (!(await unwrap(userObj(ctx.env, ctx.session.userId).isActive()))) throw new AppError(401, "Please sign in");
+  if (!(await unwrap(userObj(ctx.env, ctx.session.userId).isSessionValid(ctx.session.version)))) throw new AppError(401, "Please sign in");
   return ctx.session;
 }
 
@@ -90,8 +91,14 @@ function requireId(params: Params, key: string): string {
   return v;
 }
 
-async function startSession(ctx: Ctx, s: Session, body: unknown, status = 200): Promise<Response> {
-  const cookie = await createSessionCookie(ctx.env.SESSION_SECRET, s, ctx.now, isSecure(ctx.env));
+/** A new session cookie, stamped with the account's current session version. */
+async function sessionCookie(env: Env, s: Omit<Session, "version">, now: number, version?: number): Promise<string> {
+  const v = version ?? (await unwrap(userObj(env, s.userId).sessionVersion()));
+  return createSessionCookie(env.SESSION_SECRET, { ...s, version: v }, now, isSecure(env));
+}
+
+async function startSession(ctx: Ctx, s: Omit<Session, "version">, body: unknown, status = 200, version?: number): Promise<Response> {
+  const cookie = await sessionCookie(ctx.env, s, ctx.now, version);
   return json(body, { status, headers: { "Set-Cookie": cookie } });
 }
 
@@ -215,10 +222,26 @@ router.on("POST", "/api/auth/reset-password", async (ctx) => {
   const password = String(body.password ?? "");
   const problems = checkPassword(password, { username, email });
   if (problems.length) throw badRequest("Password is not strong enough", problems);
-  await unwrap(user.completePasswordReset(body.token, await hashPassword(password), ctx.now));
+  const version = await unwrap(user.completePasswordReset(body.token, await hashPassword(password), ctx.now));
+  // Every older session is now rejected; also close their live chat connections so those
+  // screens sign out right away instead of on their next request.
+  ctx.waitUntil(disconnectEverywhere(ctx.env, userId));
   const me = await unwrap(user.getMe());
-  return startSession(ctx, { userId, username }, me);
+  return startSession(ctx, { userId, username }, me, 200, version);
 });
+
+async function disconnectEverywhere(env: Env, userId: string): Promise<void> {
+  try {
+    const { groupIds, peerIds } = await unwrap(userObj(env, userId).liveConnectionTargets());
+    await Promise.all([
+      ...groupIds.map((id) => unwrap(groupObj(env, id).disconnectUser(userId))),
+      ...peerIds.map((peer) => unwrap(env.DIRECT_CHATS.get(env.DIRECT_CHATS.idFromName(directChatName(userId, peer))).disconnectUser(userId))),
+    ]);
+  } catch (e) {
+    // The sessions are already revoked; this only speeds up what those screens show.
+    console.error("closing live connections failed", e instanceof Error ? e.message : "unknown");
+  }
+}
 
 router.on("POST", "/api/auth/logout", async (ctx) =>
   json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } }),
@@ -286,7 +309,7 @@ router.on("GET", "/api/auth/google/callback", async (ctx) => {
   const googleIndex = await blindIndex(k.googleIndex, profile.sub);
 
   if (saved.mode === "link") {
-    const session = ctx.session && (await unwrap(userObj(env, ctx.session.userId).isActive())) ? ctx.session : null;
+    const session = ctx.session && (await unwrap(userObj(env, ctx.session.userId).isSessionValid(ctx.session.version))) ? ctx.session : null;
     if (!session || session.userId !== saved.uid) return fail("google_link_session");
     await unwrap(registry(env).linkGoogle(googleIndex, session.userId));
     await unwrap(userObj(env, session.userId).setGoogleLinked(googleIndex));
@@ -296,7 +319,7 @@ router.on("GET", "/api/auth/google/callback", async (ctx) => {
   const existing = await unwrap(registry(env).lookupGoogle(googleIndex));
   if (existing) {
     const me = await unwrap(userObj(env, existing).getMe());
-    const cookie = await createSessionCookie(env.SESSION_SECRET, { userId: existing, username: me.username }, ctx.now, isSecure(env));
+    const cookie = await sessionCookie(env, { userId: existing, username: me.username }, ctx.now);
     return redirect("/dashboard", [clearOauth, cookie]);
   }
   if (!profile.emailVerified) return fail("google_unverified");
@@ -353,9 +376,8 @@ router.on("POST", "/api/auth/google/complete", async (ctx) => {
     throw e;
   }
   const me = await unwrap(userObj(env, claim.userId).getMe());
-  const sessionCookie = await createSessionCookie(env.SESSION_SECRET, { userId: claim.userId, username: claim.username }, ctx.now, isSecure(env));
   const headers = new Headers();
-  headers.append("Set-Cookie", sessionCookie);
+  headers.append("Set-Cookie", await sessionCookie(env, { userId: claim.userId, username: claim.username }, ctx.now));
   headers.append("Set-Cookie", serializeCookie(PENDING_COOKIE, "", { path: "/api/auth", maxAgeSeconds: 0, secure: isSecure(env) }));
   return json(me, { status: 201, headers });
 });
@@ -386,7 +408,8 @@ router.on("DELETE", "/api/me", async (ctx) => {
     const hash = await unwrap(user.getPasswordHash(ctx.now));
     const ok = hash !== null && (await verifyPassword(password, hash));
     await unwrap(user.recordLoginResult(ok, ctx.now));
-    if (!ok) throw new AppError(401, "That password is not right");
+    // 403, not 401: the session is fine, and the browser treats 401 as "signed out".
+    if (!ok) throw new AppError(403, "That password is not right");
   }
   await unwrap(user.deleteAccount(s.userId, ctx.now));
   return json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } });

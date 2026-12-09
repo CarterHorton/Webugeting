@@ -240,7 +240,7 @@ check("dave is set up (friend, DM, group)", r.status === 201 && !!soloCode, JSON
 r = await d("/me", { method: "DELETE", body: { confirm: "someone-else", password: pw } });
 check("delete needs the username typed", r.status === 400);
 r = await d("/me", { method: "DELETE", body: { confirm: `dave${s}`, password: "wrong" } });
-check("delete needs the right password", r.status === 401);
+check("delete needs the right password (without signing out)", r.status === 403 && (await d("/me")).status === 200);
 r = await d("/me", { method: "DELETE", body: { confirm: `dave${s}`, password: pw } });
 check("delete account", r.status === 200, JSON.stringify(r.data));
 r = await d2("/me");

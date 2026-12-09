@@ -20,6 +20,8 @@ export interface UserRecord {
   /** PBKDF2 hash computed in the Worker; null for Google-only accounts. */
   passwordHash: string | null;
   googleLinked: boolean;
+  /** Bumped by a password reset to sign out every existing session. Missing means 0. */
+  sessionVersion?: number;
   /** Blind index of the linked Google account, kept so deleting the account can release it. */
   googleIndex?: string;
   privacy: PrivacySettings;
@@ -165,13 +167,39 @@ export class UserService {
     return { username: r.username, email: r.email };
   }
 
-  /** Uses up the link, sets the new password (already hashed by the Worker) and clears any login lock. */
-  async completePasswordReset(token: unknown, passwordHash: string, now: number): Promise<void> {
+  /**
+   * Uses up the link, sets the new password (already hashed by the Worker), clears any login
+   * lock, and signs out every existing session. Returns the new session version.
+   */
+  async completePasswordReset(token: unknown, passwordHash: string, now: number): Promise<number> {
     await this.resets.consume(token, now);
     const r = await this.record();
     r.passwordHash = passwordHash;
+    r.sessionVersion = (r.sessionVersion ?? 0) + 1;
     await this.store.put("profile", r);
     await this.store.put("login", INITIAL_LOGIN_STATE);
+    return r.sessionVersion;
+  }
+
+  // ----- sessions -----
+
+  /** Stamped into new session cookies. */
+  async sessionVersion(): Promise<number> {
+    return (await this.record()).sessionVersion ?? 0;
+  }
+
+  /** A session is valid while the account exists and nothing (a reset) has revoked its version. */
+  async isSessionValid(version: number): Promise<boolean> {
+    const r = await this.store.get<UserRecord>("profile");
+    return r !== undefined && (r.sessionVersion ?? 0) === version;
+  }
+
+  /** Groups and conversations where this user may have live connections to close when signed out. */
+  async liveConnectionTargets(): Promise<{ groupIds: string[]; peerIds: string[] }> {
+    return {
+      groupIds: (await this.listGroups()).map((g) => g.id),
+      peerIds: (await this.inbox.list()).map((c) => c.userId),
+    };
   }
 
   /** False once the account is deleted (or never existed): its sessions stop working. */

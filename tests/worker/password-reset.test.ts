@@ -36,6 +36,24 @@ describe("password reset", () => {
     await expectAppError(u.completePasswordReset(token, "again", t0 + 4000), 400); // single use
   });
 
+  it("signs out every existing session: their version stops being valid", async () => {
+    const { u } = await user();
+    const before = await u.sessionVersion();
+    expect(await u.isSessionValid(before)).toBe(true);
+    const after = await u.completePasswordReset(await linkToken(u), "new-hash", t0 + 1000);
+    expect(after).not.toBe(before);
+    expect(await u.isSessionValid(before)).toBe(false);
+    expect(await u.isSessionValid(after)).toBe(true);
+    expect(await u.sessionVersion()).toBe(after);
+  });
+
+  it("lists every live connection to close on reset", async () => {
+    const { u } = await user();
+    await u.addGroup({ id: "g1", name: "One" });
+    await u.inbox.touch({ userId: "u2", username: "bob" }, t0, true);
+    expect(await u.liveConnectionTargets()).toEqual({ groupIds: ["g1"], peerIds: ["u2"] });
+  });
+
   it("rejects wrong, malformed and expired tokens", async () => {
     const { u } = await user();
     const token = await linkToken(u);
