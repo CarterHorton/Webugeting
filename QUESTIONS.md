@@ -153,7 +153,7 @@ The audit log keeps who did what to whom: usernames, the reason, and the first 2
 
 
 ### A15. Onboarding: who sees it, and how firmly?
-Backend is built (docs/ONBOARDING.md); screens wait for the component kit. My defaults:
+Built (docs/ONBOARDING.md, `/welcome`). My defaults:
 - **New accounts** go straight into the 6-step flow after sign-up, but every step has Skip and there's a "Skip setup" link.
 - **Existing accounts** ("legacy") are never forced; they get a dismissible "Personalize your account" card.
 Want existing users pushed into it once instead, or new users allowed to land on the dashboard first?
@@ -166,6 +166,12 @@ Right now answers drive: the 3 suggested hustles, the weekly goal on the dashboa
 - Tips or starter guides per hustle (needs content written).
 - "Find people with similar skills" (would need skills to be searchable, which is a privacy trade-off).
 - Use the motivation answer to set the dashboard's tone (e.g. streaks for "build a habit", the leaderboard first for "compete").
+
+> Answer:
+
+
+### A17. Light theme and accent colors
+The kit is dark only, so I drew a **light theme in the same system** (Paper background, white cards, the deep Sea for buttons and links) and **five more accents** in the kit's deep + glow style (teal, green, purple, orange, pink), with Sea as the default. Keep all six, cut to fewer, or have the light theme and accents redrawn in the kit itself?
 
 > Answer:
 

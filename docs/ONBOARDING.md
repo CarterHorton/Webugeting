@@ -2,7 +2,14 @@
 
 Goal: a new account should feel like *theirs* within a minute: it knows why they're here, what
 they're good at and what they want to try, it looks the way they like, and it shows only what
-they chose to share. The backend is built; the screens wait for the component kit.
+they chose to share. Built end to end: the screens are at `/welcome` (`web/src/pages/Onboarding.tsx`),
+drawn from the WeBudgeting component kit. Locally, `npm run seed` creates **riley**, a brand-new
+account, so signing in as riley starts the flow.
+
+Screens, mapped to the kit: choice cards (motivation, privacy presets), filter chips (skills,
+interests), the segmented control (hours, theme, density), the amount input (weekly goal), the
+tinted balance card (top suggestion, look preview) and the goal ring (the dashboard's weekly goal).
+The kit had no step indicator or selectable cards; those are new, in the same style.
 
 ## What the research says (and how it shaped this)
 
