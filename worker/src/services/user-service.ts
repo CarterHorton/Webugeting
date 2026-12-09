@@ -20,6 +20,8 @@ export interface UserRecord {
   /** PBKDF2 hash computed in the Worker; null for Google-only accounts. */
   passwordHash: string | null;
   googleLinked: boolean;
+  /** Blind index of the linked Google account, kept so deleting the account can release it. */
+  googleIndex?: string;
   privacy: PrivacySettings;
   joinedAt: number;
 }
@@ -30,6 +32,7 @@ export interface NewUser {
   email: string;
   passwordHash: string | null;
   googleLinked: boolean;
+  googleIndex?: string;
   emailOptIn: boolean;
   now: number;
 }
@@ -82,6 +85,7 @@ export class UserService {
       emailOptIn: u.emailOptIn,
       passwordHash: u.passwordHash,
       googleLinked: u.googleLinked,
+      ...(u.googleIndex ? { googleIndex: u.googleIndex } : {}),
       privacy: DEFAULT_PRIVACY,
       joinedAt: u.now,
     };
@@ -170,9 +174,15 @@ export class UserService {
     await this.store.put("login", INITIAL_LOGIN_STATE);
   }
 
-  async setGoogleLinked(): Promise<void> {
+  /** False once the account is deleted (or never existed): its sessions stop working. */
+  async isActive(): Promise<boolean> {
+    return (await this.store.get("profile")) !== undefined;
+  }
+
+  async setGoogleLinked(googleIndex: string): Promise<void> {
     const r = await this.record();
     r.googleLinked = true;
+    r.googleIndex = googleIndex;
     await this.store.put("profile", r);
   }
 

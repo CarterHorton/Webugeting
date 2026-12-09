@@ -73,8 +73,13 @@ function keys(env: Env): Promise<Keys> {
 const isSecure = (env: Env) => env.APP_ORIGIN.startsWith("https://");
 const ID_RE = /^[A-Za-z0-9_-]{10,64}$/;
 
-function requireSession(ctx: Ctx): Session {
+/**
+ * The signed cookie proves who the user was; the account must also still exist, so
+ * deleting an account ends every session for it at once (on every device).
+ */
+async function requireSession(ctx: Ctx): Promise<Session> {
   if (!ctx.session) throw new AppError(401, "Please sign in");
+  if (!(await unwrap(userObj(ctx.env, ctx.session.userId).isActive()))) throw new AppError(401, "Please sign in");
   return ctx.session;
 }
 
@@ -241,7 +246,7 @@ function googleStrategy(env: Env): GoogleStrategy {
 router.on("GET", "/api/auth/google", async (ctx) => {
   const google = googleStrategy(ctx.env);
   const mode = ctx.url.searchParams.get("mode") === "link" ? "link" : "login";
-  if (mode === "link") requireSession(ctx);
+  if (mode === "link") await requireSession(ctx);
   const { url, state, codeVerifier } = google.begin();
   // state + PKCE verifier ride in a short-lived signed cookie scoped to the OAuth routes.
   const token = await signToken((await keys(ctx.env)).oauthState, {
@@ -280,9 +285,10 @@ router.on("GET", "/api/auth/google/callback", async (ctx) => {
   const googleIndex = await blindIndex(k.googleIndex, profile.sub);
 
   if (saved.mode === "link") {
-    if (!ctx.session || ctx.session.userId !== saved.uid) return fail("google_link_session");
-    await unwrap(registry(env).linkGoogle(googleIndex, ctx.session.userId));
-    await unwrap(userObj(env, ctx.session.userId).setGoogleLinked());
+    const session = ctx.session && (await unwrap(userObj(env, ctx.session.userId).isActive())) ? ctx.session : null;
+    if (!session || session.userId !== saved.uid) return fail("google_link_session");
+    await unwrap(registry(env).linkGoogle(googleIndex, session.userId));
+    await unwrap(userObj(env, session.userId).setGoogleLinked(googleIndex));
     return redirect("/settings?linked=google", [clearOauth]);
   }
 
@@ -336,6 +342,7 @@ router.on("POST", "/api/auth/google/complete", async (ctx) => {
         email: pending.email,
         passwordHash: null,
         googleLinked: true,
+        googleIndex: claim.googleIndex,
         emailOptIn: body.emailOptIn === true,
         now: ctx.now,
       }),
@@ -355,23 +362,23 @@ router.on("POST", "/api/auth/google/complete", async (ctx) => {
 // ----- me -----
 
 router.on("GET", "/api/me", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(userObj(ctx.env, s.userId).getMe()));
 });
 
 router.on("PATCH", "/api/me", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   return json(await unwrap(userObj(ctx.env, s.userId).updateProfile(body)));
 });
 
 router.on("GET", "/api/me/entries", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(userObj(ctx.env, s.userId).listEntries()));
 });
 
 router.on("POST", "/api/me/entries", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const env = ctx.env;
   const body = await readJson(ctx.request);
   const groupIds = Array.isArray(body.groupIds) ? [...new Set(body.groupIds.filter((g): g is string => typeof g === "string"))] : [];
@@ -412,7 +419,7 @@ function globalProfitCents(e: { amountCents: number; expenseCents?: number }): n
 }
 
 router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const env = ctx.env;
   const id = requireId(params, "id");
   const entry = await unwrap(userObj(env, s.userId).deleteEntry(id, ctx.now));
@@ -457,19 +464,19 @@ function socialPort(env: Env, userId: string): SocialPort {
 const me = (s: Session): Person => ({ userId: s.userId, username: s.username });
 
 router.on("GET", "/api/me/social", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(userObj(ctx.env, s.userId).socialSummary()));
 });
 
 router.on("POST", "/api/friends/requests", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const target = await findUser(ctx.env, (await readJson(ctx.request)).username);
   const status = await sendFriendRequest(me(s), socialPort(ctx.env, s.userId), target, socialPort(ctx.env, target.userId), ctx.now);
   return json({ status, user: target }, { status: 201 });
 });
 
 router.on("POST", "/api/friends/requests/:userId/accept", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const fromId = requireId(params, "userId");
   const friend = await acceptFriendRequest(me(s), socialPort(ctx.env, s.userId), fromId, socialPort(ctx.env, fromId), ctx.now);
   return json({ friend });
@@ -477,14 +484,14 @@ router.on("POST", "/api/friends/requests/:userId/accept", async (ctx, params) =>
 
 /** Decline an incoming request, cancel an outgoing one, or unfriend. */
 router.on("DELETE", "/api/friends/:userId", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const otherId = requireId(params, "userId");
   await severFriendship(s.userId, socialPort(ctx.env, s.userId), otherId, socialPort(ctx.env, otherId));
   return json({ ok: true });
 });
 
 router.on("POST", "/api/blocks", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const target = await findUser(ctx.env, (await readJson(ctx.request)).username);
   await blockUser(me(s), socialPort(ctx.env, s.userId), target, socialPort(ctx.env, target.userId), ctx.now);
   return json({ ok: true, user: target }, { status: 201 });
@@ -493,12 +500,12 @@ router.on("POST", "/api/blocks", async (ctx) => {
 // ----- direct messages (friends only) -----
 
 router.on("GET", "/api/dms", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(userObj(ctx.env, s.userId).listConversations()));
 });
 
 router.on("GET", "/api/dms/:username/messages", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const peer = await findUser(ctx.env, params.username);
   const beforeRaw = ctx.url.searchParams.get("before");
   const before = beforeRaw && /^\d{1,15}$/.test(beforeRaw) ? Number(beforeRaw) : null;
@@ -509,7 +516,7 @@ router.on("GET", "/api/dms/:username/messages", async (ctx, params) => {
 });
 
 router.on("POST", "/api/dms/:username/messages", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const peer = await findUser(ctx.env, params.username);
   // Both sides must still list each other as friends (blocking removes the friendship).
   const [mine, theirs] = await Promise.all([
@@ -527,7 +534,7 @@ router.on("POST", "/api/dms/:username/messages", async (ctx, params) => {
 });
 
 router.on("GET", "/api/dms/:username/socket", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   if (ctx.request.headers.get("Upgrade") !== "websocket") throw new AppError(426, "Expected WebSocket");
   if (ctx.request.headers.get("Origin") !== ctx.env.APP_ORIGIN) throw new AppError(403, "Cross-site request blocked");
   const peer = await findUser(ctx.env, params.username);
@@ -536,7 +543,7 @@ router.on("GET", "/api/dms/:username/socket", async (ctx, params) => {
 });
 
 router.on("DELETE", "/api/blocks/:userId", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   await unwrap(userObj(ctx.env, s.userId).unblock(requireId(params, "userId")));
   return json({ ok: true });
 });
@@ -544,14 +551,14 @@ router.on("DELETE", "/api/blocks/:userId", async (ctx, params) => {
 // ----- groups -----
 
 router.on("GET", "/api/groups", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const refs = await unwrap(userObj(ctx.env, s.userId).listGroups());
   const summaries = await Promise.all(refs.map((g) => unwrap(groupObj(ctx.env, g.id).summary(ctx.now))));
   return json(summaries);
 });
 
 router.on("POST", "/api/groups", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const env = ctx.env;
   const body = await readJson(ctx.request);
   const v = validateGroupInput(body, toIsoDate(ctx.now));
@@ -566,19 +573,19 @@ router.on("POST", "/api/groups", async (ctx) => {
 });
 
 router.on("GET", "/api/groups/:id", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).detail(s.userId, ctx.now)));
 });
 
 router.on("PATCH", "/api/groups/:id", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   if (typeof body.trackExpenses !== "boolean") throw badRequest("Nothing to update");
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).setTrackExpenses(s.userId, body.trackExpenses, ctx.now)));
 });
 
 router.on("POST", "/api/groups/:id/leave", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const id = requireId(params, "id");
   await unwrap(groupObj(ctx.env, id).leave(s.userId));
   await unwrap(userObj(ctx.env, s.userId).removeGroup(id));
@@ -586,7 +593,7 @@ router.on("POST", "/api/groups/:id/leave", async (ctx, params) => {
 });
 
 router.on("POST", "/api/groups/:id/invite", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const id = requireId(params, "id");
   const newCode = randomId(12);
   await unwrap(registry(ctx.env).setInvite(newCode, id));
@@ -601,24 +608,24 @@ router.on("POST", "/api/groups/:id/invite", async (ctx, params) => {
 });
 
 router.on("POST", "/api/groups/:id/categories", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   const cat = await unwrap(groupObj(ctx.env, requireId(params, "id")).addCategory(s.userId, String(body.label ?? ""), ctx.now));
   return json(cat, { status: 201 });
 });
 
 router.on("GET", "/api/groups/:id/entries", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).listEntries(s.userId)));
 });
 
 router.on("GET", "/api/groups/:id/leaderboard", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).snapshots(s.userId)));
 });
 
 router.on("GET", "/api/groups/:id/messages", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const beforeRaw = ctx.url.searchParams.get("before");
   const before = beforeRaw && /^\d{1,15}$/.test(beforeRaw) ? Number(beforeRaw) : null;
   const limit = Number(ctx.url.searchParams.get("limit") ?? "50") || 50;
@@ -626,14 +633,14 @@ router.on("GET", "/api/groups/:id/messages", async (ctx, params) => {
 });
 
 router.on("POST", "/api/groups/:id/messages", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   const msg = await unwrap(groupObj(ctx.env, requireId(params, "id")).sendMessage(s, String(body.text ?? "")));
   return json(msg, { status: 201 });
 });
 
 router.on("GET", "/api/groups/:id/chat", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   if (ctx.request.headers.get("Upgrade") !== "websocket") throw new AppError(426, "Expected WebSocket");
   // Browsers do not apply CORS to WebSockets, so check Origin to stop cross-site socket hijacking.
   if (ctx.request.headers.get("Origin") !== ctx.env.APP_ORIGIN) throw new AppError(403, "Cross-site request blocked");
@@ -657,7 +664,7 @@ router.on("GET", "/api/invites/:code", async (ctx, params) => {
 });
 
 router.on("POST", "/api/invites/:code/join", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const code = params.code ?? "";
   const id = await groupForInvite(ctx.env, code);
   const summary = await unwrap(groupObj(ctx.env, id).join(s, code, ctx.now));
@@ -668,7 +675,7 @@ router.on("POST", "/api/invites/:code/join", async (ctx, params) => {
 // ----- inviting friends -----
 
 router.on("POST", "/api/groups/:id/invite-friend", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const groupId = requireId(params, "id");
   const body = await readJson(ctx.request);
   const targetId = typeof body.userId === "string" && ID_RE.test(body.userId) ? body.userId : null;
@@ -683,7 +690,7 @@ router.on("POST", "/api/groups/:id/invite-friend", async (ctx, params) => {
 });
 
 router.on("POST", "/api/me/group-invites/:groupId/accept", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const groupId = requireId(params, "groupId");
   const user = userObj(ctx.env, s.userId);
   const invite = await unwrap(user.getGroupInvite(groupId));
@@ -694,7 +701,7 @@ router.on("POST", "/api/me/group-invites/:groupId/accept", async (ctx, params) =
 });
 
 router.on("DELETE", "/api/me/group-invites/:groupId", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   await unwrap(userObj(ctx.env, s.userId).removeGroupInvite(requireId(params, "groupId")));
   return json({ ok: true });
 });
