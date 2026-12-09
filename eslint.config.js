@@ -4,7 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
 export default tseslint.config(
-  { ignores: ["dist", "coverage", "**/.wrangler", ".wrangler-dry-run", "node_modules"] },
+  { ignores: ["dist", "coverage", "**/.wrangler", "**/.wrangler-dry-run", "node_modules"] },
   {
     files: ["scripts/**/*.mjs"],
     languageOptions: { globals: globals.node },
