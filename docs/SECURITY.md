@@ -26,6 +26,12 @@ PCI-DSS is out of scope: there are no card or bank connections. The app still st
 - Every state-changing request must carry `Origin == APP_ORIGIN`. WebSocket upgrades are Origin-checked too (prevents cross-site WebSocket hijacking).
 - `?next=` redirects only allow in-app paths.
 
+## Account deletion
+- `DELETE /api/me` requires the username typed out, plus the password for password accounts (wrong guesses count toward the lockout).
+- Synchronously: the username, email blind index and Google blind index are released from the registry, and the user's Durable Object storage is erased (`deleteAll`). Every signed-in request checks the account still exists, so all sessions die at once.
+- Then a purge plan stored (encrypted) in that same object runs from alarms in batches of 50: group entries, chat and leaderboard rows; DM conversations (both sides); everyone's friend, request, block and invite lists (a hidden "blocked by" index makes block lists findable); and the anonymous global totals. Steps are idempotent and retried every minute on failure. When the plan is done the object is empty.
+- Social and inbox writes refuse to store anything for an account that doesn't exist, so a request racing the deletion can't recreate data under the old id.
+
 ## Google OAuth
 - The OAuth handshake uses the **Arctic** library (`GoogleStrategy` in `worker/src/auth/strategies.ts`).
 - Authorization code flow with **PKCE** plus a signed, short-lived `state` cookie.
@@ -55,4 +61,4 @@ SSL/TLS → Edge Certificates → **Minimum TLS Version: TLS 1.3**, and enable *
 - Direct messages are encrypted at rest like everything else (per-conversation AES-256-GCM key) and can only be sent between people who are friends on both sides. Blocking ends the friendship, so it immediately stops new messages, friend requests and challenge invites. The blocked person isn't told.
 
 ## Known gaps (see QUESTIONS.md)
-No email verification at sign-up yet. No server-side session revocation: a password reset does not sign out sessions that are already open elsewhere. No account deletion or export. No chat moderation or reporting tools (blocking is per user). Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
+No email verification at sign-up yet. No "log out of all devices": a password reset does not sign out sessions that are already open elsewhere (deleting the account does). No data export. No chat moderation or reporting tools (blocking is per user). Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.

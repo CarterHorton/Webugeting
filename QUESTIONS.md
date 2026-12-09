@@ -123,12 +123,17 @@ I used **"Hustle Board"** as a placeholder name (repo: Webugeting). The producti
 > Answer:
 
 ### A11. Account deletion, data export, moderation
-None of these are built yet:
-- **Account deletion / data export**: probably expected for financial data.
-- **Chat moderation**: report, block, owner removes a member.
-- **Group ownership transfer**: the owner can't currently leave while others remain.
+- **Account deletion: built** (Settings → Delete account). Decisions are in B20–B24 below.
+- **Data export**: not built. Since deletion is permanent and instant, do you want a "Download my data" button (JSON or CSV of entries and notes) offered before deleting?
+- **Chat moderation**: blocking is built (per user). Reporting, and owners removing a member, are not.
+- **Group ownership transfer**: happens automatically when the owner deletes their account (B21), but an owner still can't hand over the group and leave while others remain.
 
-Which do you want before launch?
+Which of the remaining ones do you want before launch?
+
+> Answer: (partly) "There should also be a delete account in the users account settings. This will delete all of their information... I want them to be able to completely remove all of their data."
+
+### A12. Deletion: instant, or a grace period?
+Right now deleting is **immediate and can't be undone**: there's no "undo within 30 days". A grace period is friendlier for mistakes but keeps financial data around longer, which works against why you asked for deletion. I kept it immediate; the confirmation asks for the username and password to make accidents unlikely. Keep it that way?
 
 > Answer:
 
@@ -142,7 +147,7 @@ Which do you want before launch?
 | B2 | **Password hashing:** PBKDF2-SHA256 at 100,000 iterations (the most Workers allows), done in the Worker so the Durable Object only stores the hash. Argon2id would need a WASM module. Want it? | `worker/src/crypto/password.ts` |
 | B3 | **Usernames:** 3–20 characters, letters/numbers/underscore, must start with a letter, case-insensitive unique, shown as `@name`, reserved words blocked, **can't be changed**. | `shared/username.ts` |
 | B4 | **Encryption at rest:** every Durable Object value is AES-256-GCM encrypted with a key unique to that object (HKDF from one `MASTER_KEY` secret). Storage keys (ids, dates) stay readable for lookups. Usernames appear in registry key names because they're public anyway. Emails and Google ids are stored only as HMAC "blind indexes" for lookup, and the email itself is encrypted inside the user's record. | `worker/src/storage`, `docs/SECURITY.md` |
-| B5 | **Sessions:** signed HttpOnly + Secure + SameSite=Lax cookie, 7 days, stateless. "Log out of all devices" isn't possible without a server-side check. Add it? | `worker/src/auth/session.ts` |
+| B5 | **Sessions:** signed HttpOnly + Secure + SameSite=Lax cookie, 7 days. Every signed-in request also checks that the account still exists, so deleting an account ends its sessions everywhere. A separate "Log out of all devices" (and ending other sessions after a password reset) still isn't built. Add it? | `worker/src/auth/session.ts` |
 | B6 | **Login throttling:** 5 wrong passwords lock the account for 15 minutes. | `worker/src/services/lockout.ts` |
 | B7 | **Google sign-in never auto-links** to an existing account with the same email (that would allow account takeover). Users sign in with their password, then link Google in Settings. | `worker/src/app.ts` |
 | B8 | **Group length:** 7 days to 24 months, chosen in days, weeks or months. Start date today or later. | `shared/time.ts` |
@@ -157,3 +162,8 @@ Which do you want before launch?
 | B17 | **Weekly email** goes only to members who opted in (checkbox at sign-up, changeable in Settings). | `worker/src/cron.ts` |
 | B18 | **Cron** runs daily at 09:00 UTC. Sunday runs publish the week; every run refreshes the global top 5 and archives ended groups. A missed run catches up automatically. | `worker/wrangler.toml` |
 | B19 | **Global top 5 uses profit** (earned − spent per shared entry, floored at $0). Expense tracking is a per-group setting that locks after the first entry. | `worker/src/app.ts`, `group-service.ts` |
+| B20 | **What account deletion removes:** the profile, every entry and note, settings, friends, requests, blocks, group invites and inbox. In every group they were ever in (including ones they left): their entries, their chat messages, and their rows in past weekly and final leaderboards. Every direct-message conversation they had is deleted **for both people**, as you asked. Their username, email and Google account become free to sign up again. | `worker/src/services/account-deletion.ts` |
+| B21 | **Groups after a member is deleted:** published leaderboards are re-ranked without them (other people keep their totals; the week's category totals are recomputed without their money). If they owned the group, the member who joined earliest becomes owner. A group with no one left is deleted entirely, invite code included. | `group-service.ts` `purgeUser`, `shared/leaderboard.ts` |
+| B22 | **Anonymous app-wide totals:** their shared earnings from the last 60 days (all that's kept) are subtracted from the global top-5 data. The published top 5 updates at the next daily run. | `account-deletion.ts` |
+| B23 | **How it runs:** the sign-in, the username and email, and everything in the user's own storage are removed instantly, and every session on every device stops working right away. The rest (groups, other people, conversations) is purged in the background in batches, usually within seconds, and retried every minute until done. This stays within the free-plan limits on requests. | `durable.ts` `UserDO.deleteAccount` |
+| B24 | **Confirmation:** type your username; accounts with a password must also enter it (wrong guesses count toward the sign-in lockout). Google-only accounts confirm with the username alone. Want a fresh Google sign-in required too? | `account-deletion.ts`, `Settings.tsx` |
