@@ -382,6 +382,52 @@ await owner(`/admin/users/${graceId}/role`, { body: { role: "user" } });
 r = await gr("/admin/users");
 check("removing the role removes access", r.status === 404);
 
+// ----- reporting chat messages -----
+{
+  const h = client();
+  const iv = client();
+  await h("/auth/register", { body: { username: `henry${s}`, email: `henry${s}@example.com`, password: pw } });
+  await iv("/auth/register", { body: { username: `ivy${s}`, email: `ivy${s}@example.com`, password: pw } });
+  const henryId = (await h("/me")).data?.userId;
+  await h("/friends/requests", { body: { username: `ivy${s}` } });
+  await iv(`/friends/requests/${henryId}/accept`, { body: {} });
+  const payload = `<img src=x onerror=alert(1)> Verify your account at https://webudgeting-login.example/x`;
+  const bad = await h(`/dms/ivy${s}/messages`, { body: { text: payload } });
+  const mine = await iv(`/dms/henry${s}/messages`, { body: { text: "who is this?" } });
+
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "phishing", details: "<script>alert(2)</script> asked me to log in" } });
+  check("report a phishing DM", r.status === 201, JSON.stringify(r.data));
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "phishing" } });
+  check("the same message can only be reported once per person", r.status === 409);
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: mine.data?.id, reason: "spam" } });
+  check("you can't report your own message", r.status === 400);
+  r = await a("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "spam" } });
+  check("people outside the conversation can't report from it", r.status === 404);
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "made-up" } });
+  check("reports need a real reason", r.status === 400);
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "phishing" }, origin: "https://evil.example" });
+  check("cross-site reports are blocked", r.status === 403);
+  const groupMsg = (await b(`/groups/${gid}/messages`)).data?.find((m) => m.text === "Let's go team!");
+  r = await b("/reports", { body: { kind: "group", groupId: gid, messageId: groupMsg?.id, reason: "spam" } });
+  check("report a group chat message", r.status === 201);
+  r = await c("/reports", { body: { kind: "group", groupId: gid, messageId: groupMsg?.id, reason: "spam" } });
+  check("non-members can't report a group's messages", r.status === 404 || r.status === 403);
+
+  r = await iv("/admin/reports");
+  check("regular users can't see reports", r.status === 404);
+  r = await owner("/admin/reports");
+  const rep = r.data?.find((x) => x.message?.id === bad.data?.id);
+  check("staff see the report with the exact message, as plain text", rep?.message.text === payload && rep.details === "<script>alert(2)</script> asked me to log in" && rep.reporter.username === `ivy${s}` && rep.canClose === true, JSON.stringify(rep));
+  r = await owner(`/admin/reports/${rep?.id}/close`, { body: { status: "resolved", note: "short" } });
+  check("closing a report needs a real note", r.status === 400);
+  r = await owner(`/admin/reports/${rep?.id}/close`, { body: { status: "resolved", note: "Warned henry about phishing" } });
+  check("staff close a report", r.status === 200);
+  r = await owner("/admin/reports?status=closed");
+  check("closed reports move to the closed list", r.data?.some((x) => x.id === rep?.id && x.status === "resolved" && x.resolution?.note === "Warned henry about phishing"));
+  r = await owner("/admin/audit");
+  check("closing a report is audited", r.data?.some((e) => e.action === "close-report" && e.targetUsername === `henry${s}`));
+}
+
 // ----- password reset (the link itself is covered by unit tests; email is logged locally) -----
 r = await anon("/auth/forgot-password", { body: { email: `carol${s}@example.com` } });
 const known = r;

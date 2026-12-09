@@ -441,6 +441,7 @@ const ACTION_LABEL: Record<AuditEntry["action"], string> = {
   "delete-user": "deleted",
   "review-dms": "reviewed messages of",
   "remove-dm": "removed a message by",
+  "close-report": "closed a report about",
 };
 
 function AuditLog() {

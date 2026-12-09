@@ -368,6 +368,12 @@ export class UserService {
     return (await this.record()).username;
   }
 
+  /** Where to send staff alerts (new reports). Staff get these whatever their newsletter choice. */
+  async staffAlertContact(): Promise<{ email: string; username: string; role: Role }> {
+    const r = await this.record();
+    return { email: r.email, username: r.username, role: r.role ?? "user" };
+  }
+
   /** Email for notifications, only if the user opted in. */
   async getNotificationEmail(): Promise<{ email: string; username: string } | null> {
     const r = await this.record();

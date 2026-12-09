@@ -4,7 +4,8 @@ import { checkPassword } from "../../shared/password";
 import { toIsoDate } from "../../shared/time";
 import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
 import { canAct, canGrant, canReviewConversation, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
-import type { AuditEntry, PrivateEntry } from "../../shared/types";
+import { cleanReportText, validateReportInput } from "../../shared/reports";
+import type { AuditEntry, ChatMessage, ChatReport, PrivateEntry } from "../../shared/types";
 import { normalizeUsername, validateNewUsername, validateUsername } from "../../shared/username";
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
 import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
@@ -15,7 +16,7 @@ import { deriveAesKey, deriveHmacKey, emailIndexKey, importMasterKey } from "./c
 import { hashPassword, verifyPassword } from "./crypto/password";
 import { blindIndex, signToken, verifyToken } from "./crypto/tokens";
 import type { Env } from "./env";
-import { emailSenderFor, googleOnlyResetEmail, passwordResetEmail } from "./email";
+import { emailSenderFor, googleOnlyResetEmail, passwordResetEmail, reportEmail } from "./email";
 import { AppError, badRequest, unwrap } from "./errors";
 import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
@@ -505,6 +506,63 @@ router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
   return json({ ok: true });
 });
 
+// ----- reporting chat messages (shared/reports.ts) -----
+
+/**
+ * Reports a message from a DM or group chat. The server copies the message itself, so a
+ * report can't put words in someone's mouth, and only people who could see the message
+ * can report it.
+ */
+router.on("POST", "/api/reports", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const input = validateReportInput(body);
+  if (!input.ok) throw badRequest(input.error);
+  const messageId = typeof body.messageId === "string" && ID_RE.test(body.messageId) ? body.messageId : null;
+  if (!messageId) throw badRequest("Pick a message to report");
+  let message: ChatMessage;
+  let where: ChatReport["where"];
+  if (body.kind === "dm") {
+    const peer = await findUser(ctx.env, body.peer);
+    message = await unwrap(dmObj(ctx.env, s.userId, peer.userId).getMessage(s.userId, messageId));
+    where = { kind: "dm" };
+  } else if (body.kind === "group") {
+    const groupId = typeof body.groupId === "string" && ID_RE.test(body.groupId) ? body.groupId : null;
+    if (!groupId) throw badRequest("Pick a group");
+    const found = await unwrap(groupObj(ctx.env, groupId).getMessage(s.userId, messageId));
+    message = found.message;
+    where = { kind: "group", groupId, groupName: found.groupName };
+  } else {
+    throw badRequest("Say whether the message is in a direct message or a group chat");
+  }
+  if (message.userId === s.userId) throw badRequest("You can't report your own message");
+  const report: ChatReport = {
+    id: randomId(),
+    createdAt: ctx.now,
+    ...input.value,
+    reporter: { userId: s.userId, username: s.username },
+    reported: { userId: message.userId, username: message.username },
+    where,
+    message: { id: message.id, text: cleanReportText(message.text), sentAt: message.sentAt },
+    status: "open",
+  };
+  await unwrap(registry(ctx.env).addReport(report, ctx.now));
+  ctx.waitUntil(notifyModerators(ctx.env, report).catch((e) => console.error("report email failed", e instanceof Error ? e.message : "unknown")));
+  return json({ ok: true, id: report.id }, { status: 201 });
+});
+
+/** Emails every moderator, admin and the owner, except the people in the report. */
+async function notifyModerators(env: Env, report: ChatReport): Promise<void> {
+  const staff = await unwrap(registry(env).listStaff());
+  const sender = emailSenderFor(env);
+  for (const member of staff) {
+    if (member.userId === report.reported.userId || member.userId === report.reporter.userId) continue;
+    const contact = await unwrap(userObj(env, member.userId).staffAlertContact()).catch(() => null);
+    if (!contact || !isStaff(contact.role)) continue;
+    await sender.send(reportEmail(contact.email, report, `${env.APP_ORIGIN}/admin?tab=reports`));
+  }
+}
+
 // ----- public profiles -----
 
 /** Resolves "@name" (or "name") to a user, or 404. */
@@ -959,6 +1017,37 @@ router.on("DELETE", "/api/admin/users/:userId/dms/:peerId/messages/:messageId", 
   const reason = reasonFrom(await readJson(ctx.request));
   const removed = await unwrap(dmObj(ctx.env, target.userId, peerId).removeMessage(requireId(params, "messageId")));
   await audit(ctx, staff, "remove-dm", { userId: removed.userId, username: removed.username }, { detail: `message: "${removed.text.slice(0, 200)}"`, reason });
+  return json({ ok: true });
+});
+
+/**
+ * Reports for staff, newest first. Reports about yourself aren't shown to you, and `canClose`
+ * says whether you outrank the reported person (otherwise someone above you handles it).
+ */
+router.on("GET", "/api/admin/reports", async (ctx) => {
+  const staff = await requireStaff(ctx);
+  const which = ctx.url.searchParams.get("status") === "closed" ? "closed" : "open";
+  const [reports, staffList] = await Promise.all([unwrap(registry(ctx.env).listReports(which, 100)), unwrap(registry(ctx.env).listStaff())]);
+  const roles = new Map(staffList.map((x) => [x.userId, x.role]));
+  return json(
+    reports
+      .filter((r) => r.reported.userId !== staff.s.userId)
+      .map((r) => ({ ...r, reportedRole: roles.get(r.reported.userId) ?? "user", canClose: r.status === "open" && canAct(staff.role, "suspend", roles.get(r.reported.userId) ?? "user", false) })),
+  );
+});
+
+router.on("POST", "/api/admin/reports/:reportId/close", async (ctx, params) => {
+  const staff = await requireStaff(ctx);
+  const id = requireId(params, "reportId");
+  const body = await readJson(ctx.request);
+  const status = body.status === "resolved" || body.status === "dismissed" ? body.status : null;
+  if (!status) throw badRequest("Choose resolved or dismissed");
+  const note = reasonFrom({ reason: body.note });
+  const report = await unwrap(registry(ctx.env).getReport(id));
+  const reportedRole = await unwrap(registry(ctx.env).staffRole(report.reported.userId));
+  if (!canAct(staff.role, "suspend", reportedRole, report.reported.userId === staff.s.userId)) throw new AppError(403, "Someone who outranks this person has to handle it");
+  await unwrap(registry(ctx.env).resolveReport(id, status, { userId: staff.s.userId, username: staff.s.username }, note, ctx.now));
+  await audit(ctx, staff, "close-report", report.reported, { detail: `${status} a report from @${report.reporter.username}`, reason: note });
   return json({ ok: true });
 });
 
