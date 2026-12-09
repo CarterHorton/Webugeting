@@ -1,3 +1,5 @@
+import type { Role } from "../../shared/roles";
+import type { AuditEntry } from "../../shared/types";
 import { DurableObject } from "cloudflare:workers";
 import type { PrivacySettings } from "../../shared/privacy";
 import { toIsoDate } from "../../shared/time";
@@ -58,6 +60,12 @@ export class RegistryDO extends EncryptedDurableObject<RegistryService> {
   async linkGoogle(i: string, userId: string) { return capture(async () => (await this.service()).linkGoogle(i, userId)); }
   async registerGroup(id: string, code: string) { return capture(async () => (await this.service()).registerGroup(id, code)); }
   async listActiveGroups() { return capture(async () => (await this.service()).listActiveGroups()); }
+  async listUsers(prefix: string, after: string | null, limit: number) { return capture(async () => (await this.service()).listUsers(prefix, after, limit)); }
+  async setStaffRole(userId: string, role: Role) { return capture(async () => (await this.service()).setStaffRole(userId, role)); }
+  async listStaff() { return capture(async () => (await this.service()).listStaff()); }
+  async claimOwner(userId: string) { return capture(async () => (await this.service()).claimOwner(userId)); }
+  async audit(entry: AuditEntry) { return capture(async () => (await this.service()).audit(entry)); }
+  async listAudit(limit: number, before: number | null) { return capture(async () => (await this.service()).listAudit(limit, before)); }
   async retireGroup(id: string) { return capture(async () => (await this.service()).retireGroup(id)); }
   async setInvite(code: string, id: string) { return capture(async () => (await this.service()).setInvite(code, id)); }
   async lookupInvite(code: string) { return capture(async () => (await this.service()).lookupInvite(code)); }
@@ -82,6 +90,11 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   }
   async setGoogleLinked(googleIndex: string) { return capture(async () => (await this.service()).setGoogleLinked(googleIndex)); }
   async isActive() { return capture(async () => (await this.service()).isActive()); }
+  async role() { return capture(async () => (await this.service()).role()); }
+  async setRole(role: Role) { return capture(async () => (await this.service()).setRole(role)); }
+  async suspend(reason: string, byUserId: string, now: number) { return capture(async () => (await this.service()).suspend(reason, byUserId, now)); }
+  async unsuspend() { return capture(async () => (await this.service()).unsuspend()); }
+  async adminSummary(includeEmail: boolean) { return capture(async () => (await this.service()).adminSummary(includeEmail)); }
   async revokeSessions() { return capture(async () => (await this.service()).revokeSessions()); }
   async sessionVersion() { return capture(async () => (await this.service()).sessionVersion()); }
   async isSessionValid(version: number) { return capture(async () => (await this.service()).isSessionValid(version)); }
@@ -137,6 +150,7 @@ export class UserDO extends EncryptedDurableObject<UserService> {
       if (!(await svc.isActive())) throw notFound("User not found");
       const data = await svc.collectForDeletion();
       const emailIndex = await blindIndex(await emailIndexKey(await importMasterKey(this.env.MASTER_KEY)), data.email);
+      await unwrap(this.registry().setStaffRole(userId, "user"));
       await unwrap(
         this.registry().releaseAccount({ userId, username: data.username, emailIndex, ...(data.googleIndex ? { googleIndex: data.googleIndex } : {}) }),
       );
@@ -201,6 +215,7 @@ export class DirectChatDO extends EncryptedDurableObject<DirectChatService> {
     return new DirectChatService(store);
   }
   async list(userId: string, before: number | null, limit: number) { return capture(async () => (await this.service()).list(userId, before, limit)); }
+  async removeMessage(id: string) { return capture(async () => (await this.service()).removeMessage(id)); }
   async send(from: Person, to: Person, text: string, now: number) {
     return capture(async () => {
       const msg = await (await this.service()).post(from, to, text, randomId(), now);

@@ -4,6 +4,7 @@
 //
 // Usage:  SMOKE_BASE=http://localhost:8787 SMOKE_ORIGIN=http://localhost:5173 node scripts/smoke.mjs
 // SMOKE_ORIGIN must equal the worker's APP_ORIGIN (worker/.dev.vars); it defaults to SMOKE_BASE.
+import { ensureOwner } from "./dev-accounts.mjs";
 const BASE = process.env.SMOKE_BASE ?? "http://localhost:8787";
 const ORIGIN = process.env.SMOKE_ORIGIN ?? BASE;
 const results = [];
@@ -21,8 +22,8 @@ async function waitReady() {
   throw new Error(`API not reachable at ${BASE}`);
 }
 
-function client() {
-  let cookie = "";
+function client(initialCookie = "") {
+  let cookie = initialCookie;
   const call = async (path, { method, body, origin = ORIGIN } = {}) => {
     const headers = {};
     if (cookie) headers.Cookie = cookie;
@@ -275,6 +276,59 @@ check("…ends the other device's session", (await e1("/me")).status === 401);
 check("…and this one", (await e2("/me")).status === 401);
 r = await client()("/auth/login", { body: { identifier: `erin${s}`, password: pw } });
 check("signing in again still works", r.status === 200);
+
+// ----- admin dashboard -----
+const owner = client(await ensureOwner(BASE, ORIGIN));
+const f = client();
+const gr = client();
+await f("/auth/register", { body: { username: `frank${s}`, email: `frank${s}@example.com`, password: pw } });
+await gr("/auth/register", { body: { username: `grace${s}`, email: `grace${s}@example.com`, password: pw } });
+const frankId = (await f("/me")).data?.userId;
+const graceId = (await gr("/me")).data?.userId;
+await f("/friends/requests", { body: { username: `grace${s}` } });
+await gr(`/friends/requests/${frankId}/accept`, { body: {} });
+r = await f(`/dms/grace${s}/messages`, { body: { text: "nobody likes you, quit the app" } });
+const badMsgId = r.data?.id;
+await gr(`/dms/frank${s}/messages`, { body: { text: "please stop" } });
+
+r = await gr("/admin/users");
+check("non-staff can't see the admin API", r.status === 404);
+r = await owner(`/admin/users?q=frank${s}`);
+check("owner finds users by username", r.status === 200 && r.data?.[0]?.userId === frankId, JSON.stringify(r.data));
+r = await owner(`/admin/users/${graceId}/role`, { body: { role: "moderator" } });
+check("owner makes grace a moderator", r.status === 200);
+r = await gr(`/admin/users/${frankId}`);
+check("moderator sees a user's summary without their email", r.status === 200 && r.data.user.email === null && r.data.user.conversations.length === 1, JSON.stringify(r.data));
+r = await gr(`/admin/users/${frankId}/role`, { body: { role: "moderator" } });
+check("moderators can't hand out roles", r.status === 403);
+r = await gr(`/admin/users/${frankId}/dms/${graceId}`, { body: { reason: "x" } });
+check("reviewing DMs needs a real reason", r.status === 400);
+r = await gr(`/admin/users/${frankId}/dms/${graceId}`, { body: { reason: "Reported by grace for harassment" } });
+check("moderator reads the reported conversation", r.status === 200 && r.data.messages.some((m) => m.id === badMsgId), JSON.stringify(r.data));
+r = await gr(`/admin/users/${frankId}/dms/${graceId}/messages/${badMsgId}`, { method: "DELETE", body: { reason: "Harassment, removed per report" } });
+check("moderator removes the abusive message", r.status === 200);
+r = await f(`/dms/grace${s}/messages`);
+check("removed message is gone for both people", r.status === 200 && !r.data.some((m) => m.id === badMsgId) && r.data.length === 1);
+r = await gr(`/admin/users/${frankId}/suspend`, { body: { reason: "Harassment after a warning" } });
+check("moderator suspends frank", r.status === 200);
+check("suspension ends frank's session", (await f("/me")).status === 401);
+r = await client()("/auth/login", { body: { identifier: `frank${s}`, password: pw } });
+check("suspended account can't sign in", r.status === 403 && /suspended/.test(r.data?.error ?? ""), JSON.stringify(r.data));
+const ownerId = (await owner("/me")).data?.userId;
+r = await gr(`/admin/users/${ownerId}/suspend`, { body: { reason: "Trying to suspend the owner" } });
+check("staff can't act on higher ranks", r.status === 403);
+r = await gr("/admin/audit");
+check("only admins see the audit log", r.status === 403);
+r = await owner(`/admin/users/${frankId}/suspend`, { method: "DELETE", body: { reason: "Appeal accepted, one more chance" } });
+check("lifting a suspension", r.status === 200 && (await client()("/auth/login", { body: { identifier: `frank${s}`, password: pw } })).status === 200);
+r = await owner(`/admin/users/${frankId}`, { method: "DELETE", body: { reason: "Repeated harassment after appeal" } });
+check("admin deletes an account", r.status === 200 && (await client()("/auth/login", { body: { identifier: `frank${s}`, password: pw } })).status === 401);
+r = await owner("/admin/audit");
+const mine = (r.data ?? []).filter((e) => e.targetUsername === `frank${s}` || e.targetUsername === `grace${s}`).map((e) => e.action);
+check("every action is in the audit log", ["set-role", "review-dms", "remove-dm", "suspend", "unsuspend", "delete-user"].every((a) => mine.includes(a)), JSON.stringify(mine));
+await owner(`/admin/users/${graceId}/role`, { body: { role: "user" } });
+r = await gr("/admin/users");
+check("removing the role removes access", r.status === 404);
 
 // ----- password reset (the link itself is covered by unit tests; email is logged locally) -----
 r = await anon("/auth/forgot-password", { body: { email: `carol${s}@example.com` } });

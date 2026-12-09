@@ -21,4 +21,10 @@ export interface Env {
   EMAIL_FROM?: string;
 
   ENVIRONMENT?: string;
+
+  /**
+   * One-time secret for claiming the owner role (Admin → "Become owner"). Only works while the
+   * app has no owner. Secret; remove it after use if you like.
+   */
+  ADMIN_BOOTSTRAP_TOKEN?: string;
 }

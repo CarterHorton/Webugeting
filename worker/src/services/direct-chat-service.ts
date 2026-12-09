@@ -45,6 +45,17 @@ export class DirectChatService {
     return msg;
   }
 
+  /** Moderation: removes one message and returns it (for the audit log). */
+  async removeMessage(id: string): Promise<ChatMessage> {
+    for (const [key, m] of await this.store.list<ChatMessage>({ prefix: "msg:" })) {
+      if (m.id === id) {
+        await this.store.delete(key);
+        return m;
+      }
+    }
+    throw notFound("Message not found");
+  }
+
   /** Newest-last page of messages older than `before`. Empty if the two have never talked. */
   async list(userId: string, before: number | null, limit = 50): Promise<ChatMessage[]> {
     const parts = await this.participants();

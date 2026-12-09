@@ -1,3 +1,4 @@
+import type { Role } from "./roles";
 import type { Category } from "./categories";
 import type { CategoryTotal, WeeklySnapshot } from "./leaderboard";
 import type { PrivacySettings } from "./privacy";
@@ -14,6 +15,8 @@ export interface Me {
   hasGoogle: boolean;
   privacy: PrivacySettings;
   joinedAt: number;
+  /** "user" for everyone but staff. Staff see the Admin dashboard. */
+  role: Role;
 }
 
 export interface PrivateEntry {
@@ -126,4 +129,40 @@ export interface Conversation {
   lastAt: number;
   /** Messages from them since you last opened the conversation. */
   unread: number;
+}
+
+// ----- admin dashboard -----
+
+export interface Suspension {
+  at: number;
+  reason: string;
+  byUserId: string;
+}
+
+export interface AdminUserSummary {
+  userId: string;
+  username: string;
+  /** Only for admins and the owner; null otherwise. */
+  email: string | null;
+  role: Role;
+  suspended: Suspension | null;
+  joinedAt: number;
+  hasPassword: boolean;
+  hasGoogle: boolean;
+  groupCount: number;
+  friendCount: number;
+  /** People this user has direct-message conversations with. */
+  conversations: { userId: string; username: string; lastAt: number }[];
+}
+
+export interface AuditEntry {
+  at: number;
+  actorId: string;
+  actorUsername: string;
+  action: "bootstrap-owner" | "set-role" | "suspend" | "unsuspend" | "delete-user" | "review-dms" | "remove-dm";
+  targetId: string;
+  targetUsername: string;
+  /** e.g. the role change, or which conversation was opened. */
+  detail?: string;
+  reason?: string;
 }

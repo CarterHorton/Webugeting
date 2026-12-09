@@ -1,7 +1,8 @@
+import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
 import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
 import { isEntryDateLocked } from "../../../shared/time";
-import type { Me, PrivateEntry } from "../../../shared/types";
+import type { AdminUserSummary, Me, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
@@ -24,6 +25,10 @@ export interface UserRecord {
   sessionVersion?: number;
   /** Blind index of the linked Google account, kept so deleting the account can release it. */
   googleIndex?: string;
+  /** Staff role; missing means "user". */
+  role?: Role;
+  /** Set by a moderator; blocks sign-in and ends sessions until lifted. */
+  suspended?: Suspension;
   privacy: PrivacySettings;
   joinedAt: number;
 }
@@ -106,6 +111,7 @@ export class UserService {
       hasGoogle: r.googleLinked,
       privacy: r.privacy,
       joinedAt: r.joinedAt,
+      role: r.role ?? "user",
     };
   }
 
@@ -190,15 +196,62 @@ export class UserService {
     return r.sessionVersion;
   }
 
-  /** Stamped into new session cookies. */
+  /** Stamped into new session cookies. Refuses while the account is suspended. */
   async sessionVersion(): Promise<number> {
-    return (await this.record()).sessionVersion ?? 0;
+    const r = await this.record();
+    if (r.suspended) throw new AppError(403, "This account has been suspended. Contact support if you think this is a mistake.");
+    return r.sessionVersion ?? 0;
   }
 
-  /** A session is valid while the account exists and nothing (a reset) has revoked its version. */
+  /** A session is valid while the account exists, isn't suspended, and nothing has revoked its version. */
   async isSessionValid(version: number): Promise<boolean> {
     const r = await this.store.get<UserRecord>("profile");
-    return r !== undefined && (r.sessionVersion ?? 0) === version;
+    return r !== undefined && !r.suspended && (r.sessionVersion ?? 0) === version;
+  }
+
+  // ----- staff -----
+
+  async role(): Promise<Role> {
+    return (await this.record()).role ?? "user";
+  }
+
+  async setRole(role: Role): Promise<void> {
+    const r = await this.record();
+    if (role === "user") delete r.role;
+    else r.role = role;
+    await this.store.put("profile", r);
+  }
+
+  async suspend(reason: string, byUserId: string, now: number): Promise<void> {
+    const r = await this.record();
+    r.suspended = { at: now, reason, byUserId };
+    r.sessionVersion = (r.sessionVersion ?? 0) + 1;
+    await this.store.put("profile", r);
+  }
+
+  async unsuspend(): Promise<void> {
+    const r = await this.record();
+    delete r.suspended;
+    await this.store.put("profile", r);
+  }
+
+  /** What the admin dashboard shows about this account. */
+  async adminSummary(includeEmail: boolean): Promise<AdminUserSummary> {
+    const r = await this.record();
+    const social = await this.social.summary();
+    return {
+      userId: r.userId,
+      username: r.username,
+      email: includeEmail ? r.email : null,
+      role: r.role ?? "user",
+      suspended: r.suspended ?? null,
+      joinedAt: r.joinedAt,
+      hasPassword: r.passwordHash !== null,
+      hasGoogle: r.googleLinked,
+      groupCount: (await this.listGroups()).length,
+      friendCount: social.friends.length,
+      conversations: (await this.inbox.list()).map((c) => ({ userId: c.userId, username: c.username, lastAt: c.lastAt })),
+    };
   }
 
   /** Groups and conversations where this user may have live connections to close when signed out. */

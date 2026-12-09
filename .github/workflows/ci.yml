@@ -53,6 +53,7 @@ jobs:
             echo "MASTER_KEY=$(openssl rand -base64 32)"
             echo "SESSION_SECRET=$(openssl rand -base64 48)"
             echo "APP_ORIGIN=http://localhost:8787"
+            echo "ADMIN_BOOTSTRAP_TOKEN=$(openssl rand -hex 24)"
           } > worker/.dev.vars
       - name: Start API worker
         run: npx wrangler dev --config worker/wrangler.toml --port 8787 --test-scheduled > wrangler-dev.log 2>&1 &

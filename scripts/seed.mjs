@@ -1,9 +1,8 @@
 // Fills a local dev server with demo data you can click around in.
 // Run `npm run dev` first, then `npm run seed` in another terminal. Running it again is harmless.
-//
-// LOCAL TEST ACCOUNTS ONLY: these exist only in your local wrangler storage (.wrangler/).
-// Never reuse this password anywhere real.
-const DEMO_PASSWORD = "Demo-Hustle-Board-2026!";
+// LOCAL TEST ACCOUNTS ONLY (see dev-accounts.mjs).
+import { DEMO_PASSWORD, ensureOwner, OWNER_USERNAME } from "./dev-accounts.mjs";
+
 const USERS = ["maya", "jordan", "sam", "priya"];
 
 const BASE = process.env.SEED_BASE ?? "http://127.0.0.1:8787";
@@ -78,10 +77,19 @@ if (fresh) {
   await jordan.c("/dms/maya/messages", { text: "Posted in a neighborhood group, they reached out!" });
 }
 
+let ownerNote;
+try {
+  await ensureOwner(BASE, ORIGIN);
+  ownerNote = `Sign in as "${OWNER_USERNAME}" (same password) for the Admin dashboard: you're the app's owner.`;
+} catch (e) {
+  ownerNote = `No admin account: ${e instanceof Error ? e.message : e}`;
+}
+
 console.log(`${fresh ? "Demo data created." : "Demo data was already there."}
 
 Open http://localhost:5173 and sign in as any of: ${USERS.join(", ")}
 Password (local demo accounts only): ${DEMO_PASSWORD}
+${ownerNote}
 
 maya owns the "December Side Hustle Sprint" challenge; everyone is in it.
 Friends: maya–jordan, maya–sam, jordan–priya. maya and jordan have a DM going.

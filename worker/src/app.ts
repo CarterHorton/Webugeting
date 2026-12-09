@@ -2,13 +2,14 @@ import { isDefaultCategory } from "../../shared/categories";
 import { validateEmail } from "../../shared/email";
 import { checkPassword } from "../../shared/password";
 import { toIsoDate } from "../../shared/time";
-import type { PrivateEntry } from "../../shared/types";
+import { canAct, canGrant, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
+import type { AuditEntry, PrivateEntry } from "../../shared/types";
 import { normalizeUsername, validateUsername } from "../../shared/username";
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
 import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
 import { GoogleStrategy, LocalStrategy } from "./auth/strategies";
 import { decryptJson, encryptJson } from "./crypto/aes";
-import { fromBase64Url, randomId, toBase64Url } from "./crypto/encoding";
+import { fromBase64Url, randomId, timingSafeEqual, toBase64Url, utf8 } from "./crypto/encoding";
 import { deriveAesKey, deriveHmacKey, emailIndexKey, importMasterKey } from "./crypto/keys";
 import { hashPassword, verifyPassword } from "./crypto/password";
 import { blindIndex, signToken, verifyToken } from "./crypto/tokens";
@@ -766,6 +767,160 @@ router.on("GET", "/api/global/top-categories", async (ctx) => {
 // ---------------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------------
+// ----- admin dashboard -----
+// Staff routes. Rules live in shared/roles.ts; every sensitive action needs a reason and is
+// written to the audit log. Non-staff get 404 so the dashboard's existence isn't advertised.
+
+interface Staff {
+  s: Session;
+  role: Role;
+}
+
+async function requireStaff(ctx: Ctx): Promise<Staff> {
+  const s = await requireSession(ctx);
+  const role = await unwrap(userObj(ctx.env, s.userId).role());
+  if (!isStaff(role)) throw new AppError(404, "Not found");
+  return { s, role };
+}
+
+/** Loads the target account and checks the staff member may do `action` to it. */
+async function staffTarget(ctx: Ctx, params: Params, action: StaffAction) {
+  const staff = await requireStaff(ctx);
+  const userId = requireId(params, "userId");
+  const target = await unwrap(userObj(ctx.env, userId).getMe());
+  if (!canAct(staff.role, action, target.role, userId === staff.s.userId)) throw new AppError(403, "You can't do that to this account");
+  return { staff, target };
+}
+
+function reasonFrom(body: Record<string, unknown>): string {
+  const r = validateReason(body.reason);
+  if (!r.ok) throw badRequest(r.error);
+  return r.value;
+}
+
+async function audit(ctx: Ctx, staff: Staff, action: AuditEntry["action"], target: { userId: string; username: string }, extra: { detail?: string; reason?: string } = {}) {
+  await unwrap(
+    registry(ctx.env).audit({ at: ctx.now, actorId: staff.s.userId, actorUsername: staff.s.username, action, targetId: target.userId, targetUsername: target.username, ...extra }),
+  );
+}
+
+/** One-time: whoever presents ADMIN_BOOTSTRAP_TOKEN while there's no owner becomes the owner. */
+router.on("POST", "/api/admin/bootstrap", async (ctx) => {
+  const s = await requireSession(ctx);
+  const expected = ctx.env.ADMIN_BOOTSTRAP_TOKEN ?? "";
+  const given = String((await readJson(ctx.request)).token ?? "");
+  // Compare digests, so the comparison takes the same time whatever the input's length.
+  const digest = async (v: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(v.slice(0, 512))));
+  const ok = expected.length >= 16 && timingSafeEqual(await digest(given), await digest(expected));
+  if (!ok) throw new AppError(403, "That bootstrap token is not right");
+  await unwrap(registry(ctx.env).claimOwner(s.userId));
+  await unwrap(userObj(ctx.env, s.userId).setRole("owner"));
+  await audit(ctx, { s, role: "owner" }, "bootstrap-owner", s);
+  return json(await unwrap(userObj(ctx.env, s.userId).getMe()));
+});
+
+router.on("GET", "/api/admin/users", async (ctx) => {
+  await requireStaff(ctx);
+  const q = normalizeUsername(ctx.url.searchParams.get("q") ?? "").replace(/[^a-z0-9_]/g, "");
+  const after = ctx.url.searchParams.get("after");
+  const [users, staff] = await Promise.all([
+    unwrap(registry(ctx.env).listUsers(q, after ? normalizeUsername(after) : null, 50)),
+    unwrap(registry(ctx.env).listStaff()),
+  ]);
+  const roles = new Map(staff.map((x) => [x.userId, x.role]));
+  return json(users.map((u) => ({ ...u, role: roles.get(u.userId) ?? "user" })));
+});
+
+router.on("GET", "/api/admin/staff", async (ctx) => {
+  await requireStaff(ctx);
+  const staff = await unwrap(registry(ctx.env).listStaff());
+  const rows = await Promise.all(staff.map(async (x) => ({ ...x, username: (await unwrap(userObj(ctx.env, x.userId).getMe())).username })));
+  return json(rows);
+});
+
+router.on("GET", "/api/admin/users/:userId", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "view");
+  const self = target.userId === staff.s.userId;
+  const summary = await unwrap(userObj(ctx.env, target.userId).adminSummary(canAct(staff.role, "view-email", target.role, self)));
+  return json({
+    user: summary,
+    can: {
+      suspend: canAct(staff.role, "suspend", target.role, self),
+      delete: canAct(staff.role, "delete", target.role, self),
+      reviewDms: canAct(staff.role, "review-dms", target.role, self),
+      grant: self ? [] : ROLES.filter((r) => canGrant(staff.role, target.role, r)),
+    },
+  });
+});
+
+router.on("POST", "/api/admin/users/:userId/role", async (ctx, params) => {
+  const staff = await requireStaff(ctx);
+  const userId = requireId(params, "userId");
+  if (userId === staff.s.userId) throw new AppError(403, "You can't change your own role");
+  const target = await unwrap(userObj(ctx.env, userId).getMe());
+  const role = (await readJson(ctx.request)).role;
+  if (!isRole(role) || !canGrant(staff.role, target.role, role)) throw new AppError(403, "You can't give that role");
+  await unwrap(userObj(ctx.env, userId).setRole(role));
+  await unwrap(registry(ctx.env).setStaffRole(userId, role));
+  await audit(ctx, staff, "set-role", target, { detail: `${target.role} → ${role}` });
+  return json({ ok: true });
+});
+
+router.on("POST", "/api/admin/users/:userId/suspend", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "suspend");
+  const reason = reasonFrom(await readJson(ctx.request));
+  await unwrap(userObj(ctx.env, target.userId).suspend(reason, staff.s.userId, ctx.now));
+  ctx.waitUntil(disconnectEverywhere(ctx.env, target.userId));
+  await audit(ctx, staff, "suspend", target, { reason });
+  return json({ ok: true });
+});
+
+router.on("DELETE", "/api/admin/users/:userId/suspend", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "suspend");
+  const reason = reasonFrom(await readJson(ctx.request));
+  await unwrap(userObj(ctx.env, target.userId).unsuspend());
+  await audit(ctx, staff, "unsuspend", target, { reason });
+  return json({ ok: true });
+});
+
+router.on("DELETE", "/api/admin/users/:userId", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "delete");
+  const reason = reasonFrom(await readJson(ctx.request));
+  // Logged first: afterwards the account (and its username) no longer exists.
+  await audit(ctx, staff, "delete-user", target, { reason });
+  await unwrap(userObj(ctx.env, target.userId).deleteAccount(target.userId, ctx.now));
+  return json({ ok: true });
+});
+
+/** Opening a conversation is logged every time, with the reason. POST so the reason isn't in a URL. */
+router.on("POST", "/api/admin/users/:userId/dms/:peerId", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "review-dms");
+  const peerId = requireId(params, "peerId");
+  const body = await readJson(ctx.request);
+  const reason = reasonFrom(body);
+  const before = typeof body.before === "number" ? body.before : null;
+  const messages = await unwrap(dmObj(ctx.env, target.userId, peerId).list(target.userId, before, 100));
+  const peer = messages.find((m) => m.userId === peerId)?.username ?? (await unwrap(userObj(ctx.env, peerId).getMe()).catch(() => null))?.username ?? "deleted user";
+  await audit(ctx, staff, "review-dms", target, { detail: `conversation with @${peer}${before ? " (older messages)" : ""}`, reason });
+  return json({ peer: { userId: peerId, username: peer }, messages });
+});
+
+router.on("DELETE", "/api/admin/users/:userId/dms/:peerId/messages/:messageId", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "review-dms");
+  const peerId = requireId(params, "peerId");
+  const reason = reasonFrom(await readJson(ctx.request));
+  const removed = await unwrap(dmObj(ctx.env, target.userId, peerId).removeMessage(requireId(params, "messageId")));
+  await audit(ctx, staff, "remove-dm", { userId: removed.userId, username: removed.username }, { detail: `message: "${removed.text.slice(0, 200)}"`, reason });
+  return json({ ok: true });
+});
+
+router.on("GET", "/api/admin/audit", async (ctx) => {
+  const staff = await requireStaff(ctx);
+  if (staff.role !== "admin" && staff.role !== "owner") throw new AppError(403, "Only admins can see the audit log");
+  const before = Number(ctx.url.searchParams.get("before"));
+  return json(await unwrap(registry(ctx.env).listAudit(100, Number.isFinite(before) && before > 0 ? before : null)));
+});
+
 export async function handleRequest(
   request: Request,
   env: Env,
