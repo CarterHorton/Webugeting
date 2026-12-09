@@ -77,7 +77,7 @@ if (fresh) {
   await jordan.c("/dms/maya/messages", { text: "Posted in a neighborhood group, they reached out!" });
 }
 
-// Onboarding answers, so these accounts feel lived-in. priya is left "new" to try the flow.
+// Onboarding answers, so these accounts feel lived-in. priya is left alone (she gets the personalize card).
 // Safe to repeat: saving the same answers again changes nothing.
 const ONBOARDING = {
   maya: { motivation: "extra-money", skills: ["driving", "customer-service"], interests: ["delivery", "food"], hoursPerWeek: "5-10", weeklyGoalCents: 15000, accent: "orange", preset: "show-hustle" },
@@ -96,6 +96,15 @@ for (const [name, a] of Object.entries(ONBOARDING)) {
   await c("/me/onboarding/finish", {});
 }
 
+// A brand-new account with no data, for trying the welcome flow from the start.
+// Kept out of USERS so adding it to an existing database doesn't re-create the demo group.
+const NEWCOMER = "riley";
+{
+  const c = client();
+  const r = await c("/auth/register", { username: NEWCOMER, email: `${NEWCOMER}@example.test`, password: DEMO_PASSWORD, emailOptIn: false });
+  if (r.status !== 201 && r.status !== 409) console.error(`Couldn't create ${NEWCOMER} (${r.status}): ${JSON.stringify(r.data)}`);
+}
+
 let ownerNote;
 try {
   await ensureOwner(BASE, ORIGIN);
@@ -106,11 +115,11 @@ try {
 
 console.log(`${fresh ? "Demo data created." : "Demo data was already there."}
 
-Open http://localhost:5173 and sign in as any of: ${USERS.join(", ")}
+Open http://localhost:5173 and sign in as any of: ${USERS.join(", ")}, ${NEWCOMER}
 Password (local demo accounts only): ${DEMO_PASSWORD}
 ${ownerNote}
 
 maya owns the "December Side Hustle Sprint" challenge; everyone is in it.
-maya, jordan and sam have finished onboarding; priya hasn't, so sign in as priya to try it.
+maya, jordan and sam have finished onboarding. Sign in as ${NEWCOMER} (a brand-new account) to go through it.
 Friends: maya–jordan, maya–sam, jordan–priya. maya and jordan have a DM going.
 Reset-password emails print in the dev terminal instead of being sent.`);
