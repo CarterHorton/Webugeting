@@ -65,6 +65,11 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async updateProfile(p: ProfilePatch) { return capture(async () => (await this.service()).updateProfile(p)); }
   async getPasswordHash(now: number) { return capture(async () => (await this.service()).getPasswordHash(now)); }
   async recordLoginResult(ok: boolean, now: number) { return capture(async () => (await this.service()).recordLoginResult(ok, now)); }
+  async requestPasswordReset(now: number) { return capture(async () => (await this.service()).requestPasswordReset(now)); }
+  async checkPasswordReset(token: unknown, now: number) { return capture(async () => (await this.service()).checkPasswordReset(token, now)); }
+  async completePasswordReset(token: unknown, hash: string, now: number) {
+    return capture(async () => (await this.service()).completePasswordReset(token, hash, now));
+  }
   async setGoogleLinked() { return capture(async () => (await this.service()).setGoogleLinked()); }
   async getNotificationEmail() { return capture(async () => (await this.service()).getNotificationEmail()); }
   async addEntry(e: PrivateEntry) { return capture(async () => (await this.service()).addEntry(e)); }

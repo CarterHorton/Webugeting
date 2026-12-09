@@ -221,6 +221,18 @@ r = await anon("/global/top-categories");
 check("global top categories published", r.data?.updatedAt && r.data.top.length > 0, JSON.stringify(r.data));
 check("private-only entries stay out of global stats", !r.data?.top?.some((c) => c.categoryId === "tutoring"), JSON.stringify(r.data));
 
+// ----- password reset (the link itself is covered by unit tests; email is logged locally) -----
+r = await anon("/auth/forgot-password", { body: { email: `carol${s}@example.com` } });
+const known = r;
+r = await anon("/auth/forgot-password", { body: { email: `nobody${s}@example.com` } });
+check("forgot-password answers the same for unknown emails", known.status === 200 && r.status === 200 && JSON.stringify(known.data) === JSON.stringify(r.data));
+r = await anon("/auth/forgot-password", { body: { email: "not-an-email" } });
+check("forgot-password rejects a malformed email", r.status === 400);
+r = await anon("/auth/reset-password/check", { body: { userId: "AAAAAAAAAAAAAAAAAAAAAA", token: "x".repeat(43) } });
+check("bogus reset link rejected", r.status === 400);
+r = await anon("/auth/reset-password", { body: { userId: "AAAAAAAAAAAAAAAAAAAAAA", token: "x".repeat(43), password: pw } });
+check("bogus reset can't change a password", r.status === 400);
+
 for (let i = 0; i < 5; i++) await anon("/auth/login", { body: { identifier: `bob${s}`, password: "wrong" } });
 r = await anon("/auth/login", { body: { identifier: `bob${s}`, password: pw } });
 check("account locks after 5 failures", r.status === 429);

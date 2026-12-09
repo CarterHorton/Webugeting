@@ -4,6 +4,7 @@ import { useAuth } from "./auth";
 import { ChooseUsername } from "./pages/ChooseUsername";
 import { CreateGroup } from "./pages/CreateGroup";
 import { Dashboard } from "./pages/Dashboard";
+import { ForgotPassword } from "./pages/ForgotPassword";
 import { Friends } from "./pages/Friends";
 import { GroupPage } from "./pages/GroupPage";
 import { Home } from "./pages/Home";
@@ -12,6 +13,7 @@ import { Login } from "./pages/Login";
 import { Messages } from "./pages/Messages";
 import { Profile } from "./pages/Profile";
 import { Register } from "./pages/Register";
+import { ResetPassword } from "./pages/ResetPassword";
 import { Settings } from "./pages/Settings";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -64,6 +66,8 @@ export function App() {
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/choose-username" element={<ChooseUsername />} />
           <Route path="/join/:code" element={<Join />} />
           <Route path="/u/:username" element={<Profile />} />

@@ -14,9 +14,11 @@ import { deriveAesKey, deriveHmacKey, importMasterKey } from "./crypto/keys";
 import { hashPassword } from "./crypto/password";
 import { blindIndex, signToken, verifyToken } from "./crypto/tokens";
 import type { Env } from "./env";
+import { emailSenderFor, googleOnlyResetEmail, passwordResetEmail } from "./email";
 import { AppError, badRequest, unwrap } from "./errors";
 import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
+import { RESET_TTL_MS } from "./services/password-reset";
 import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, type SocialPort } from "./services/friend-flows";
 import { directChatName } from "./services/direct-chat-service";
 import type { IncomingResult, Person } from "./services/social-service";
@@ -27,6 +29,8 @@ interface Ctx {
   url: URL;
   now: number;
   session: Session | null;
+  /** Runs work after the response is sent (e.g. emails), so timing reveals nothing. */
+  waitUntil: (p: Promise<unknown>) => void;
 }
 
 // ---------------------------------------------------------------------------------
@@ -152,6 +156,62 @@ router.on("POST", "/api/auth/login", async (ctx) => {
   if (outcome.kind === "fail") throw new AppError(outcome.status, outcome.message);
   const me = await unwrap(userObj(env, outcome.userId).getMe());
   return startSession(ctx, { userId: outcome.userId, username: outcome.username }, me);
+});
+
+// ----- password reset -----
+
+/**
+ * Always answers the same way, whether or not the email has an account, and sends the
+ * email after responding, so neither the reply nor its timing reveals who is registered.
+ */
+router.on("POST", "/api/auth/forgot-password", async (ctx) => {
+  const email = validateEmail(String((await readJson(ctx.request)).email ?? ""));
+  if (!email.ok) throw badRequest(email.error);
+  const env = ctx.env;
+  const now = ctx.now;
+  ctx.waitUntil(
+    (async () => {
+      const userId = await unwrap(registry(env).lookupEmail(await blindIndex((await keys(env)).emailIndex, email.value)));
+      if (!userId) return;
+      const req = await unwrap(userObj(env, userId).requestPasswordReset(now));
+      if (req.kind === "throttled") return;
+      const msg =
+        req.kind === "link"
+          ? passwordResetEmail(req.email, req.username, resetUrl(env, userId, req.token), RESET_TTL_MS / 60_000)
+          : googleOnlyResetEmail(req.email, req.username, `${env.APP_ORIGIN}/login`);
+      await emailSenderFor(env).send(msg);
+    })().catch((e) => console.error("password reset email failed", e instanceof Error ? e.message : "unknown")),
+  );
+  return json({ ok: true });
+});
+
+/** The token goes in the URL fragment, which browsers never send to servers or in Referer headers. */
+function resetUrl(env: Env, userId: string, token: string): string {
+  return `${env.APP_ORIGIN}/reset-password#u=${encodeURIComponent(userId)}&t=${encodeURIComponent(token)}`;
+}
+
+function resetTarget(body: Record<string, unknown>): string {
+  if (typeof body.userId !== "string" || !ID_RE.test(body.userId)) throw badRequest("This reset link is invalid or has expired. Request a new one.");
+  return body.userId;
+}
+
+router.on("POST", "/api/auth/reset-password/check", async (ctx) => {
+  const body = await readJson(ctx.request);
+  const { username } = await unwrap(userObj(ctx.env, resetTarget(body)).checkPasswordReset(body.token, ctx.now));
+  return json({ username });
+});
+
+router.on("POST", "/api/auth/reset-password", async (ctx) => {
+  const body = await readJson(ctx.request);
+  const userId = resetTarget(body);
+  const user = userObj(ctx.env, userId);
+  const { username, email } = await unwrap(user.checkPasswordReset(body.token, ctx.now));
+  const password = String(body.password ?? "");
+  const problems = checkPassword(password, { username, email });
+  if (problems.length) throw badRequest("Password is not strong enough", problems);
+  await unwrap(user.completePasswordReset(body.token, await hashPassword(password), ctx.now));
+  const me = await unwrap(user.getMe());
+  return startSession(ctx, { userId, username }, me);
 });
 
 router.on("POST", "/api/auth/logout", async (ctx) =>
@@ -649,7 +709,11 @@ router.on("GET", "/api/global/top-categories", async (ctx) => {
 // ---------------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------------
-export async function handleRequest(request: Request, env: Env): Promise<Response> {
+export async function handleRequest(
+  request: Request,
+  env: Env,
+  waitUntil: (p: Promise<unknown>) => void = (p) => void p,
+): Promise<Response> {
   const url = new URL(request.url);
   try {
     if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, { status: 404 });
@@ -659,7 +723,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (match === "method-not-allowed") return json({ error: "Method not allowed" }, { status: 405 });
     const now = Date.now();
     const session = await readSession(request, env.SESSION_SECRET, now);
-    return await match.handler({ request, env, url, now, session }, match.params);
+    return await match.handler({ request, env, url, now, session, waitUntil }, match.params);
   } catch (e) {
     return errorResponse(e);
   }

@@ -4,7 +4,7 @@ import { createSessionCookie, readSession } from "../../worker/src/auth/session"
 import { GoogleStrategy, LocalStrategy } from "../../worker/src/auth/strategies";
 import { hashPassword } from "../../worker/src/crypto/password";
 import { runDaily, type CronDeps } from "../../worker/src/cron";
-import { weeklyLeaderEmail } from "../../worker/src/email";
+import { LogSender, ResendSender, emailSenderFor, googleOnlyResetEmail, passwordResetEmail, weeklyLeaderEmail } from "../../worker/src/email";
 import { assertSameOrigin, parseCookies, serializeCookie } from "../../worker/src/http";
 import { Router } from "../../worker/src/router";
 
@@ -191,5 +191,35 @@ describe("runDaily", () => {
     const r = await runDaily(d, 1);
     expect(r.groupsTicked).toBe(1);
     expect(r.errors).toHaveLength(2);
+  });
+});
+
+describe("password reset emails", () => {
+  it("links to the reset page and escapes HTML", () => {
+    const m = passwordResetEmail("a@b.co", "alice", "https://x.test/reset-password#u=1&t=abc", 30);
+    expect(m.subject).toContain("Reset");
+    expect(m.text).toContain("https://x.test/reset-password#u=1&t=abc");
+    expect(m.text).toContain("30 minutes");
+    expect(m.html).toContain('href="https://x.test/reset-password#u=1&amp;t=abc"');
+    expect(passwordResetEmail("a@b.co", "<b>x", "https://x", 30).html).not.toContain("<b>x");
+  });
+
+  it("tells Google-only users to sign in with Google", () => {
+    const m = googleOnlyResetEmail("a@b.co", "alice", "https://x.test/login");
+    expect(m.text).toContain("sign in with Google");
+    expect(m.html).toContain("https://x.test/login");
+  });
+});
+
+describe("emailSenderFor", () => {
+  it("uses Resend only when fully configured, and logs bodies only in development", async () => {
+    expect(emailSenderFor({ RESEND_API_KEY: "k", EMAIL_FROM: "a@b.co" })).toBeInstanceOf(ResendSender);
+    expect(emailSenderFor({ RESEND_API_KEY: "k" })).toBeInstanceOf(LogSender);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const msg = { to: "a@b.co", subject: "S", text: "secret-link", html: "" };
+    await emailSenderFor({ ENVIRONMENT: "production" }).send(msg);
+    await emailSenderFor({ ENVIRONMENT: "development" }).send(msg);
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual(['[email] would send "S"', '[email] would send "S"\nsecret-link']);
+    log.mockRestore();
   });
 });

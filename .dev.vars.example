@@ -3,6 +3,8 @@
 MASTER_KEY=REPLACE_WITH_32_BYTE_BASE64
 SESSION_SECRET=REPLACE_WITH_AT_LEAST_32_RANDOM_CHARACTERS
 APP_ORIGIN=http://localhost:5173
+# "development" makes emails print to the wrangler console (including reset links) when Resend isn't set.
+ENVIRONMENT=development
 # Optional
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=

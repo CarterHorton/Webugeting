@@ -6,6 +6,7 @@ import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 import { INITIAL_LOGIN_STATE, isLocked, nextLoginState, type LoginState } from "./lockout";
+import { PasswordResetService } from "./password-reset";
 import { InboxService } from "./direct-chat-service";
 import { SocialService } from "./social-service";
 
@@ -40,6 +41,11 @@ export interface ProfilePatch {
   privacy?: unknown;
 }
 
+export type PasswordResetRequest =
+  | { kind: "link"; email: string; username: string; token: string }
+  | { kind: "google-only"; email: string; username: string }
+  | { kind: "throttled" };
+
 export interface GroupRef {
   id: string;
   name: string;
@@ -51,10 +57,12 @@ export class UserService {
   readonly social: SocialService;
   /** Direct-message inbox (the messages themselves live in DirectChatDO). */
   readonly inbox: InboxService;
+  private readonly resets: PasswordResetService;
 
   constructor(private readonly store: EncryptedStore) {
     this.social = new SocialService(store);
     this.inbox = new InboxService(store);
+    this.resets = new PasswordResetService(store);
   }
 
   private async record(): Promise<UserRecord> {
@@ -130,6 +138,36 @@ export class UserService {
   async recordLoginResult(success: boolean, now: number): Promise<void> {
     const login = (await this.store.get<LoginState>("login")) ?? INITIAL_LOGIN_STATE;
     await this.store.put("login", nextLoginState(login, success, now));
+  }
+
+  // ----- password reset -----
+
+  /**
+   * Decides what the "forgot password" email should be. Google-only accounts are told to
+   * use Google instead of getting a link. "throttled" means send nothing.
+   */
+  async requestPasswordReset(now: number): Promise<PasswordResetRequest> {
+    const r = await this.record();
+    if (!(await this.resets.takeEmailSlot(now))) return { kind: "throttled" };
+    if (r.passwordHash === null) return { kind: "google-only", email: r.email, username: r.username };
+    return { kind: "link", email: r.email, username: r.username, token: await this.resets.issue(now) };
+  }
+
+  /** Checks a reset link before showing the form. Returns the username for the password rules. */
+  async checkPasswordReset(token: unknown, now: number): Promise<{ username: string; email: string }> {
+    // Token first: an unknown account has no token, so it fails exactly like a bad link.
+    await this.resets.verify(token, now);
+    const r = await this.record();
+    return { username: r.username, email: r.email };
+  }
+
+  /** Uses up the link, sets the new password (already hashed by the Worker) and clears any login lock. */
+  async completePasswordReset(token: unknown, passwordHash: string, now: number): Promise<void> {
+    await this.resets.consume(token, now);
+    const r = await this.record();
+    r.passwordHash = passwordHash;
+    await this.store.put("profile", r);
+    await this.store.put("login", INITIAL_LOGIN_STATE);
   }
 
   async setGoogleLinked(): Promise<void> {

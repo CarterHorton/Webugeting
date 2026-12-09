@@ -8,6 +8,7 @@ import { PasswordChecklist } from "../../web/src/components/PasswordChecklist";
 import { liveWeekStandings, localToday, percentOf } from "../../web/src/lib/stats";
 import { hideBlocked, relationTo } from "../../web/src/lib/social";
 import { safeNext } from "../../web/src/pages/Login";
+import { readResetLink } from "../../web/src/pages/ResetPassword";
 
 afterEach(cleanup);
 
@@ -119,5 +120,13 @@ describe("hideBlocked", () => {
     const msgs = [{ userId: "a" }, { userId: "b" }, { userId: "a" }];
     expect(hideBlocked(msgs, new Set(["a"]))).toEqual({ visible: [{ userId: "b" }], hidden: 2 });
     expect(hideBlocked(msgs, new Set()).hidden).toBe(0);
+  });
+});
+
+describe("readResetLink", () => {
+  it("reads the user id and token from the link's fragment", () => {
+    expect(readResetLink("#u=abc123&t=tok-en_1")).toEqual({ userId: "abc123", token: "tok-en_1" });
+    expect(readResetLink("#u=abc123")).toBeNull();
+    expect(readResetLink("")).toBeNull();
   });
 });

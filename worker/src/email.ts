@@ -13,9 +13,8 @@ export interface EmailSender {
 }
 
 /**
- * Sends through Resend's HTTP API (see QUESTIONS.md - provider not decided yet).
- * Cloudflare's own Email Routing can only send to verified addresses, so a
- * transactional provider is needed for real notifications.
+ * Sends through Resend's HTTP API (free plan; see docs/EMAIL.md). Cloudflare's own
+ * email sending only reaches verified addresses on the free plan.
  */
 export class ResendSender implements EmailSender {
   constructor(
@@ -34,15 +33,23 @@ export class ResendSender implements EmailSender {
   }
 }
 
-/** Development fallback: logs that an email would be sent, without the address. */
+/**
+ * Fallback when no provider is configured: logs that an email would be sent, without the
+ * address. With `showBody` (local development only) it also logs the text, so links such as
+ * password resets can be followed without a real inbox.
+ */
 export class LogSender implements EmailSender {
+  constructor(private readonly showBody = false) {}
+
   async send(msg: EmailMessage): Promise<void> {
-    console.log(`[email] would send "${msg.subject}"`);
+    console.log(`[email] would send "${msg.subject}"${this.showBody ? `
+${msg.text}` : ""}`);
   }
 }
 
-export function emailSenderFor(cfg: { RESEND_API_KEY?: string; EMAIL_FROM?: string }): EmailSender {
-  return cfg.RESEND_API_KEY && cfg.EMAIL_FROM ? new ResendSender(cfg.RESEND_API_KEY, cfg.EMAIL_FROM) : new LogSender();
+export function emailSenderFor(cfg: { RESEND_API_KEY?: string; EMAIL_FROM?: string; ENVIRONMENT?: string }): EmailSender {
+  if (cfg.RESEND_API_KEY && cfg.EMAIL_FROM) return new ResendSender(cfg.RESEND_API_KEY, cfg.EMAIL_FROM);
+  return new LogSender(cfg.ENVIRONMENT === "development");
 }
 
 const escapeHtml = (s: string) =>
@@ -58,5 +65,25 @@ export function weeklyLeaderEmail(to: string, groupName: string, groupUrl: strin
   const subject = `${groupName}: week of ${snap.weekStart} results`;
   const text = `${leaderLine}\n${overallLine}\n\nSee the full leaderboard: ${groupUrl}\n\nYou can turn off these emails in Settings.`;
   const html = `<p>${escapeHtml(leaderLine)}</p>${overallLine ? `<p>${escapeHtml(overallLine)}</p>` : ""}<p><a href="${escapeHtml(groupUrl)}">See the full leaderboard</a></p><p style="color:#666;font-size:12px">You can turn off these emails in Settings.</p>`;
+  return { to, subject, text, html };
+}
+
+const footer = "If you didn't ask for this, you can ignore this email. Your password won't change.";
+
+export function passwordResetEmail(to: string, username: string, resetUrl: string, minutes: number): EmailMessage {
+  const subject = "Reset your Hustle Board password";
+  const text = `Hi @${username},\n\nUse this link to choose a new password. It works once and expires in ${minutes} minutes:\n\n${resetUrl}\n\n${footer}`;
+  const html =
+    `<p>Hi @${escapeHtml(username)},</p><p>Use this link to choose a new password. It works once and expires in ${minutes} minutes:</p>` +
+    `<p><a href="${escapeHtml(resetUrl)}">Reset my password</a></p><p style="color:#666;font-size:12px">${escapeHtml(footer)}</p>`;
+  return { to, subject, text, html };
+}
+
+/** Sent instead of a reset link when the account has no password (Google sign-in only). */
+export function googleOnlyResetEmail(to: string, username: string, loginUrl: string): EmailMessage {
+  const subject = "Signing in to Hustle Board";
+  const line = "Your account doesn't have a password: you sign in with Google.";
+  const text = `Hi @${username},\n\n${line} Use "Continue with Google" here:\n\n${loginUrl}\n\n${footer}`;
+  const html = `<p>Hi @${escapeHtml(username)},</p><p>${escapeHtml(line)}</p><p><a href="${escapeHtml(loginUrl)}">Continue with Google</a></p><p style="color:#666;font-size:12px">${escapeHtml(footer)}</p>`;
   return { to, subject, text, html };
 }
