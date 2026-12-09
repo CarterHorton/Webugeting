@@ -43,6 +43,15 @@ export function canAct(actor: Role, action: StaffAction, target: Role, self: boo
   return RANK[actor] >= RANK[MIN_ROLE[action]] && RANK[target] < RANK[actor];
 }
 
+/**
+ * A direct-message conversation has two people in it, so staff must outrank both to read it
+ * or remove messages from it. Otherwise a moderator could open a user's chat with the owner.
+ * Staff may review a conversation they're in themselves (QUESTIONS.md A19).
+ */
+export function canReviewConversation(actor: Role, target: Role, peer: Role, peerIsSelf: boolean): boolean {
+  return canAct(actor, "review-dms", target, false) && (peerIsSelf || canAct(actor, "review-dms", peer, false));
+}
+
 /** Owners set anyone (but the owner) to user/moderator/admin; admins move people between user and moderator. */
 export function canGrant(actor: Role, from: Role, to: Role): boolean {
   if (from === to || from === "owner" || to === "owner") return false;

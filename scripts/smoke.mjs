@@ -341,6 +341,17 @@ r = await gr(`/admin/users/${frankId}/dms/${graceId}`, { body: { reason: "Report
 check("moderator reads the reported conversation", r.status === 200 && r.data.messages.some((m) => m.id === badMsgId), JSON.stringify(r.data));
 r = await gr(`/admin/users/${frankId}/dms/${graceId}/messages/${badMsgId}`, { method: "DELETE", body: { reason: "Harassment, removed per report" } });
 check("moderator removes the abusive message", r.status === 200);
+{
+  // A moderator outranks frank but not the owner, so frank's conversation with the owner stays closed.
+  const ownerUser = (await owner("/me")).data;
+  await owner("/friends/requests", { body: { username: `frank${s}` } });
+  await f(`/friends/requests/${ownerUser.userId}/accept`, { body: {} });
+  const sent = await owner(`/dms/frank${s}/messages`, { body: { text: "hi frank, owner here" } });
+  r = await gr(`/admin/users/${frankId}/dms/${ownerUser.userId}`, { body: { reason: "Checking frank's other conversations" } });
+  check("moderators can't read a conversation with someone who outranks them", r.status === 403, `${r.status} ${JSON.stringify(r.data)?.slice(0, 120)}`);
+  r = await gr(`/admin/users/${frankId}/dms/${ownerUser.userId}/messages/${sent.data?.id}`, { method: "DELETE", body: { reason: "Trying to remove the owner's message" } });
+  check("moderators can't remove messages from someone who outranks them", r.status === 403, `${r.status}`);
+}
 r = await f(`/dms/grace${s}/messages`);
 check("removed message is gone for both people", r.status === 200 && !r.data.some((m) => m.id === badMsgId) && r.data.length === 1);
 r = await gr(`/admin/users/${frankId}/suspend`, { body: { reason: "Harassment after a warning" } });

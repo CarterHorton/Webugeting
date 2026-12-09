@@ -3,7 +3,7 @@ import { validateEmail } from "../../shared/email";
 import { checkPassword } from "../../shared/password";
 import { toIsoDate } from "../../shared/time";
 import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
-import { canAct, canGrant, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
+import { canAct, canGrant, canReviewConversation, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
 import type { AuditEntry, PrivateEntry } from "../../shared/types";
 import { normalizeUsername, validateNewUsername, validateUsername } from "../../shared/username";
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
@@ -832,6 +832,12 @@ async function staffTarget(ctx: Ctx, params: Params, action: StaffAction) {
   return { staff, target };
 }
 
+/** For DM review: the other person in the conversation must also rank below the reviewer. */
+async function requireConversationAccess(ctx: Ctx, staff: { s: Session; role: Role }, targetRole: Role, peerId: string): Promise<void> {
+  const peerRole = await unwrap(registry(ctx.env).staffRole(peerId));
+  if (!canReviewConversation(staff.role, targetRole, peerRole, peerId === staff.s.userId)) throw new AppError(403, "You can't do that to this account");
+}
+
 function reasonFrom(body: Record<string, unknown>): string {
   const r = validateReason(body.reason);
   if (!r.ok) throw badRequest(r.error);
@@ -936,6 +942,7 @@ router.on("DELETE", "/api/admin/users/:userId", async (ctx, params) => {
 router.on("POST", "/api/admin/users/:userId/dms/:peerId", async (ctx, params) => {
   const { staff, target } = await staffTarget(ctx, params, "review-dms");
   const peerId = requireId(params, "peerId");
+  await requireConversationAccess(ctx, staff, target.role, peerId);
   const body = await readJson(ctx.request);
   const reason = reasonFrom(body);
   const before = typeof body.before === "number" ? body.before : null;
@@ -948,6 +955,7 @@ router.on("POST", "/api/admin/users/:userId/dms/:peerId", async (ctx, params) =>
 router.on("DELETE", "/api/admin/users/:userId/dms/:peerId/messages/:messageId", async (ctx, params) => {
   const { staff, target } = await staffTarget(ctx, params, "review-dms");
   const peerId = requireId(params, "peerId");
+  await requireConversationAccess(ctx, staff, target.role, peerId);
   const reason = reasonFrom(await readJson(ctx.request));
   const removed = await unwrap(dmObj(ctx.env, target.userId, peerId).removeMessage(requireId(params, "messageId")));
   await audit(ctx, staff, "remove-dm", { userId: removed.userId, username: removed.username }, { detail: `message: "${removed.text.slice(0, 200)}"`, reason });

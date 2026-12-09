@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAct, canGrant, isDiscoverable, isStaff, validateReason } from "../../shared/roles";
+import { canAct, canGrant, canReviewConversation, isDiscoverable, isStaff, ROLES, validateReason } from "../../shared/roles";
 
 describe("staff permissions", () => {
   it("knows who is staff", () => {
@@ -41,6 +41,33 @@ describe("staff permissions", () => {
     expect(canGrant("owner", "user", "owner")).toBe(false);
     expect(canGrant("moderator", "user", "moderator")).toBe(false);
     expect(canGrant("owner", "user", "user")).toBe(false); // no change
+  });
+
+  it("a conversation can be reviewed only if staff outrank both people in it", () => {
+    expect(canReviewConversation("moderator", "user", "user", false)).toBe(true);
+    expect(canReviewConversation("moderator", "user", "owner", false)).toBe(false);
+    expect(canReviewConversation("moderator", "user", "moderator", false)).toBe(false);
+    expect(canReviewConversation("admin", "user", "moderator", false)).toBe(true);
+    expect(canReviewConversation("admin", "user", "owner", false)).toBe(false);
+    expect(canReviewConversation("owner", "admin", "user", false)).toBe(true);
+    expect(canReviewConversation("moderator", "user", "moderator", true)).toBe(true); // their own conversation
+  });
+
+  it("nobody below the owner can touch the owner in any way", () => {
+    for (const actor of ["user", "moderator", "admin"] as const) {
+      for (const action of ["view", "view-email", "suspend", "review-dms", "delete"] as const) expect(canAct(actor, action, "owner", false)).toBe(false);
+      for (const to of ROLES) expect(canGrant(actor, "owner", to)).toBe(false);
+    }
+    for (const actor of ROLES) for (const from of ROLES) expect(canGrant(actor, from, "owner")).toBe(false);
+    expect(canGrant("owner", "owner", "admin")).toBe(false);
+  });
+
+  it("nobody can lift anyone to their own rank or above", () => {
+    expect(canGrant("admin", "user", "admin")).toBe(false);
+    expect(canGrant("admin", "moderator", "admin")).toBe(false);
+    expect(canGrant("admin", "admin", "user")).toBe(false);
+    expect(canGrant("moderator", "user", "moderator")).toBe(false);
+    expect(canGrant("admin", "user", "moderator")).toBe(true);
   });
 
   it("only the owner is hidden from username lookups", () => {
