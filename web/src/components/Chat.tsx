@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { ChatMessage } from "../../../shared/types";
 import { CHAT_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
+import { hideBlocked } from "../lib/social";
 
 export interface ChatProps {
   /** REST path for history (GET, `?limit&before`) and sending (POST), e.g. `/groups/abc/messages`. */
@@ -17,13 +18,15 @@ export interface ChatProps {
   label: string;
   placeholder: string;
   emptyText: string;
+  /** People whose messages this viewer doesn't want to see (blocked users). */
+  hiddenUserIds?: ReadonlySet<string>;
 }
 
 /**
  * Chat over a WebSocket to a Durable Object (wss:// = TLS in transit). History loads over
  * REST; new messages arrive live. Sending falls back to POST when the socket is down.
  */
-export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOnly, readOnlyText, label, placeholder, emptyText }: ChatProps) {
+export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOnly, readOnlyText, label, placeholder, emptyText, hiddenUserIds }: ChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -110,6 +113,8 @@ export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOn
     setText("");
   }
 
+  const { visible, hidden } = hideBlocked(messages, hiddenUserIds ?? new Set());
+
   return (
     <section className="chat" aria-label={label}>
       <div className="chat-log" role="log" aria-live="polite">
@@ -119,7 +124,8 @@ export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOn
           </button>
         )}
         {messages.length === 0 && <p className="muted">{emptyText}</p>}
-        {messages.map((m) => (
+        {hidden > 0 && <p className="muted small">{hidden} message{hidden === 1 ? "" : "s"} from people you blocked {hidden === 1 ? "is" : "are"} hidden.</p>}
+        {visible.map((m) => (
           <div key={m.id} className={`msg ${m.userId === myUserId ? "mine" : ""}`}>
             <div className="msg-meta">
               <Link to={`/u/${m.username}`}>@{m.username}</Link>{" "}

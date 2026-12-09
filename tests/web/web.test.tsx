@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CategoryBars } from "../../web/src/components/CategoryBars";
 import { PasswordChecklist } from "../../web/src/components/PasswordChecklist";
 import { liveWeekStandings, localToday, percentOf } from "../../web/src/lib/stats";
-import { relationTo } from "../../web/src/lib/social";
+import { hideBlocked, relationTo } from "../../web/src/lib/social";
 import { safeNext } from "../../web/src/pages/Login";
 
 afterEach(cleanup);
@@ -111,5 +111,13 @@ describe("relationTo", () => {
     expect(relationTo(social, "fran")).toBe("blocked");
     expect(relationTo(social, "nobody")).toBe("none");
     expect(relationTo(null, "ivy")).toBe("none");
+  });
+});
+
+describe("hideBlocked", () => {
+  it("drops blocked people's messages and counts them", () => {
+    const msgs = [{ userId: "a" }, { userId: "b" }, { userId: "a" }];
+    expect(hideBlocked(msgs, new Set(["a"]))).toEqual({ visible: [{ userId: "b" }], hidden: 2 });
+    expect(hideBlocked(msgs, new Set()).hidden).toBe(0);
   });
 });

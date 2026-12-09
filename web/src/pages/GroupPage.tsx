@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { categoryLabel, type Category } from "../../../shared/categories";
 import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
@@ -25,6 +25,8 @@ export function GroupPage() {
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [entries, setEntries] = useState<GroupEntry[]>([]);
   const [error, setError] = useState("");
+  const { social } = useSocial();
+  const blockedIds = useMemo(() => new Set(social?.blocked.map((p) => p.userId)), [social]);
 
   useEffect(() => {
     setGroup(null);
@@ -71,6 +73,7 @@ export function GroupPage() {
           label="Group chat"
           placeholder="Message the group…"
           emptyText="No messages yet. Share an idea or cheer someone on!"
+          hiddenUserIds={blockedIds}
         />
       )}
       {tab === "members" && <MembersTab group={group} setGroup={setGroup} myId={me.userId} hasEntries={entries.length > 0} />}

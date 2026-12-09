@@ -33,3 +33,9 @@ export function personNamed(social: SocialSummary | null, username: string) {
   if (!social) return undefined;
   return [...social.friends, ...social.incoming, ...social.outgoing, ...social.blocked].find((p) => p.username === username);
 }
+
+/** Drops messages from people you've blocked. Returns how many were hidden so the UI can say so. */
+export function hideBlocked<T extends { userId: string }>(messages: readonly T[], blockedIds: ReadonlySet<string>): { visible: T[]; hidden: number } {
+  const visible = messages.filter((m) => !blockedIds.has(m.userId));
+  return { visible, hidden: messages.length - visible.length };
+}
