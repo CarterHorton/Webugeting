@@ -6,6 +6,7 @@ import type { PublicProfile } from "../../../shared/privacy";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 import { CategoryBars } from "../components/CategoryBars";
+import { FriendActions } from "../components/FriendActions";
 
 export function Profile() {
   const { username = "" } = useParams();
@@ -37,6 +38,7 @@ export function Profile() {
             <span className="stat-label">Earned on Hustle Board</span>
           </div>
         )}
+        {me && !isMe && <FriendActions username={p.username} />}
         {nothingShared && <p className="muted">{isMe ? "Your profile is private. Choose what to share in " : "This profile is private."}{isMe && <Link to="/settings">Settings</Link>}</p>}
       </section>
       {p.categories && (

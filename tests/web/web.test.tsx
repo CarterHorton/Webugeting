@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CategoryBars } from "../../web/src/components/CategoryBars";
 import { PasswordChecklist } from "../../web/src/components/PasswordChecklist";
 import { liveWeekStandings, localToday, percentOf } from "../../web/src/lib/stats";
+import { relationTo } from "../../web/src/lib/social";
 import { safeNext } from "../../web/src/pages/Login";
 
 afterEach(cleanup);
@@ -96,5 +97,19 @@ describe("EntryForm expenses", () => {
     fireEvent.change(screen.getByLabelText(/^Spent/), { target: { value: "15" } });
     const form = screen.getByRole("button", { name: "Log it" }).closest("form")!;
     expect(form.checkValidity()).toBe(true);
+  });
+});
+
+describe("relationTo", () => {
+  const p = (username: string) => ({ userId: `id-${username}`, username, at: 0 });
+  const social = { friends: [p("fran")], incoming: [p("ivy")], outgoing: [p("otto")], blocked: [p("bea"), p("fran")] };
+
+  it("names how someone relates to you, with blocks winning", () => {
+    expect(relationTo(social, "ivy")).toBe("incoming");
+    expect(relationTo(social, "otto")).toBe("outgoing");
+    expect(relationTo(social, "bea")).toBe("blocked");
+    expect(relationTo(social, "fran")).toBe("blocked");
+    expect(relationTo(social, "nobody")).toBe("none");
+    expect(relationTo(null, "ivy")).toBe("none");
   });
 });

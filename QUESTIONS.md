@@ -39,7 +39,15 @@ The brief says the app uses relationships, but it doesn't say how people become 
 
 And should privacy settings have a "friends only" level between public and private?
 
-> Answer:
+> Answer: "Friends should be friends and unlocks easily inviting to a group and direct messaging. Includes the ability to block users as well."
+>
+> **Done:** friend requests (by @username or from a profile), accept/decline/cancel, unfriend, and blocking. Friends unlock direct messages and one-click challenge invites. Small calls I made:
+> - If you request someone who already requested you, you become friends right away.
+> - Blocking ends any friendship or pending request on both sides. The blocked person isn't told: their friend requests look "sent" but never arrive.
+> - You must unblock someone before sending them a request.
+> - Limits: 500 friends, 100 outgoing pending requests. Past 200 waiting incoming requests, new ones are dropped (anti-spam).
+>
+> **Still open:** a "friends only" privacy level for profile fields. It's easy to add if you want it.
 
 ### A4. "Posting": is there a social feed?
 You listed "posting" as something users might show publicly. Right now the only "posts" are the optional *"how I made it" notes* on earnings entries. Users can show recent notes on their public profile. Do you want a real post feed: status updates, likes, comments, a global or friends feed?

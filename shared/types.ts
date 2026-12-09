@@ -91,3 +91,20 @@ export interface ApiError {
   error: string;
   details?: string[];
 }
+
+/** Another user as seen in friends lists, requests and block lists. */
+export interface PersonRef {
+  userId: string;
+  username: string;
+  /** When the friendship, request or block started. */
+  at: number;
+}
+
+export interface SocialSummary {
+  friends: PersonRef[];
+  /** Requests other people sent you. */
+  incoming: PersonRef[];
+  /** Requests you sent that are still waiting. */
+  outgoing: PersonRef[];
+  blocked: PersonRef[];
+}

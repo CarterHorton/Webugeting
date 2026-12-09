@@ -6,6 +6,7 @@ import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 import { INITIAL_LOGIN_STATE, isLocked, nextLoginState, type LoginState } from "./lockout";
+import { SocialService } from "./social-service";
 
 export interface UserRecord {
   userId: string;
@@ -45,7 +46,12 @@ export interface GroupRef {
 
 /** One instance per user. Holds the user's private, encrypted copy of everything they log. */
 export class UserService {
-  constructor(private readonly store: EncryptedStore) {}
+  /** Friends, requests and blocks share the user's encrypted store. */
+  readonly social: SocialService;
+
+  constructor(private readonly store: EncryptedStore) {
+    this.social = new SocialService(store);
+  }
 
   private async record(): Promise<UserRecord> {
     const r = await this.store.get<UserRecord>("profile");

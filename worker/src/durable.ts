@@ -9,6 +9,7 @@ import { EncryptedStore, type RawStorage } from "./storage/encrypted-store";
 import { GlobalStatsService } from "./services/global-stats-service";
 import { GroupService, type NewGroup, type UserRef } from "./services/group-service";
 import { RegistryService, type AccountClaim } from "./services/registry-service";
+import type { IncomingResult, Person } from "./services/social-service";
 import { UserService, type NewUser, type ProfilePatch } from "./services/user-service";
 
 /**
@@ -73,6 +74,22 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async removeGroup(id: string) { return capture(async () => (await this.service()).removeGroup(id)); }
   async getPublicProfile() { return capture(async () => (await this.service()).getPublicProfile()); }
   async setPrivacy(p: PrivacySettings) { return capture(async () => (await this.service()).updateProfile({ privacy: p })); }
+
+  // ----- friends & blocks (see services/social-service.ts) -----
+  private async social() { return (await this.service()).social; }
+  async socialSummary() { return capture(async () => (await this.social()).summary()); }
+  async isFriend(id: string) { return capture(async () => (await this.social()).isFriend(id)); }
+  async isBlocking(id: string) { return capture(async () => (await this.social()).isBlocking(id)); }
+  async blockedIds() { return capture(async () => (await this.social()).blockedIds()); }
+  async checkOutgoing(meId: string, to: Person) { return capture(async () => (await this.social()).checkOutgoing(meId, to)); }
+  async receiveRequest(from: Person, now: number) { return capture(async () => (await this.social()).receiveRequest(from, now)); }
+  async recordOutgoing(to: Person, r: IncomingResult, now: number) { return capture(async () => (await this.social()).recordOutgoing(to, r, now)); }
+  async acceptIncoming(fromId: string, now: number) { return capture(async () => (await this.social()).acceptIncoming(fromId, now)); }
+  async confirmAccepted(by: Person, now: number) { return capture(async () => (await this.social()).confirmAccepted(by, now)); }
+  async sever(id: string) { return capture(async () => (await this.social()).sever(id)); }
+  async removeIncoming(id: string) { return capture(async () => (await this.social()).removeIncoming(id)); }
+  async block(meId: string, target: Person, now: number) { return capture(async () => (await this.social()).block(meId, target, now)); }
+  async unblock(id: string) { return capture(async () => (await this.social()).unblock(id)); }
 }
 
 export class GlobalStatsDO extends EncryptedDurableObject<GlobalStatsService> {

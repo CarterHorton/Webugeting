@@ -152,6 +152,27 @@ check("scoring locked after first entry", r.status === 400);
 r = await a("/me/entries", { body: { amountCents: 77700, categoryId: "tutoring", date: today, groupIds: [] } });
 check("private-only entry", r.status === 201);
 
+// ----- friends & blocking -----
+const c = client();
+r = await c("/auth/register", { body: { username: `carol${s}`, email: `carol${s}@example.com`, password: pw } });
+check("register carol", r.status === 201);
+r = await a("/friends/requests", { body: { username: `@bob${s}` } });
+check("friend request sent", r.status === 201 && r.data.status === "requested", JSON.stringify(r.data));
+const aliceId = (await b("/me/social")).data?.incoming?.[0]?.userId;
+check("bob sees the request", !!aliceId);
+r = await b(`/friends/requests/${aliceId}/accept`, { body: {} });
+check("bob accepts", r.status === 200);
+r = await a("/me/social");
+check("alice and bob are friends", r.data?.friends?.[0]?.username === `bob${s}`, JSON.stringify(r.data));
+r = await c("/blocks", { body: { username: `alice${s}` } });
+check("carol blocks alice", r.status === 201);
+r = await a("/friends/requests", { body: { username: `carol${s}` } });
+check("request to a blocker looks normal", r.status === 201 && r.data.status === "requested");
+r = await c("/me/social");
+check("blocked request is dropped", r.data?.incoming?.length === 0 && r.data?.blocked?.length === 1, JSON.stringify(r.data));
+r = await a("/friends/requests", { body: { username: `nobody${s}` } });
+check("unknown username 404", r.status === 404);
+
 const cron = await fetch(`${BASE}/__scheduled?cron=0+9+*+*+*`);
 check("cron trigger (needs --test-scheduled)", cron.ok);
 r = await anon("/global/top-categories");

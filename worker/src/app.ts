@@ -17,6 +17,8 @@ import type { Env } from "./env";
 import { AppError, badRequest, unwrap } from "./errors";
 import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
+import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, type SocialPort } from "./services/friend-flows";
+import type { IncomingResult, Person } from "./services/social-service";
 
 interface Ctx {
   request: Request;
@@ -359,12 +361,77 @@ router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
 
 // ----- public profiles -----
 
-router.on("GET", "/api/users/:username", async (ctx, params) => {
-  const name = validateUsername(params.username ?? "");
+/** Resolves "@name" (or "name") to a user, or 404. */
+async function findUser(env: Env, raw: unknown): Promise<Person> {
+  const name = validateUsername(normalizeUsername(String(raw ?? "")));
   if (!name.ok) throw new AppError(404, "User not found");
-  const userId = await unwrap(registry(ctx.env).lookupUsername(name.value));
+  const userId = await unwrap(registry(env).lookupUsername(name.value));
   if (!userId) throw new AppError(404, "User not found");
-  return json(await unwrap(userObj(ctx.env, userId).getPublicProfile()));
+  return { userId, username: name.value };
+}
+
+router.on("GET", "/api/users/:username", async (ctx, params) => {
+  const user = await findUser(ctx.env, params.username);
+  return json(await unwrap(userObj(ctx.env, user.userId).getPublicProfile()));
+});
+
+// ----- friends & blocking -----
+
+/** A user's social state as seen by the two-sided flows in services/friend-flows.ts. */
+function socialPort(env: Env, userId: string): SocialPort {
+  const u = userObj(env, userId);
+  return {
+    checkOutgoing: (meId: string, to: Person) => unwrap(u.checkOutgoing(meId, to)),
+    receiveRequest: (from: Person, now: number) => unwrap(u.receiveRequest(from, now)),
+    recordOutgoing: (to: Person, r: IncomingResult, now: number) => unwrap(u.recordOutgoing(to, r, now)),
+    acceptIncoming: (fromId: string, now: number) => unwrap(u.acceptIncoming(fromId, now)),
+    confirmAccepted: (by: Person, now: number) => unwrap(u.confirmAccepted(by, now)),
+    sever: (id: string) => unwrap(u.sever(id)),
+    removeIncoming: (id: string) => unwrap(u.removeIncoming(id)),
+    block: (meId: string, target: Person, now: number) => unwrap(u.block(meId, target, now)),
+  };
+}
+
+const me = (s: Session): Person => ({ userId: s.userId, username: s.username });
+
+router.on("GET", "/api/me/social", async (ctx) => {
+  const s = requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).socialSummary()));
+});
+
+router.on("POST", "/api/friends/requests", async (ctx) => {
+  const s = requireSession(ctx);
+  const target = await findUser(ctx.env, (await readJson(ctx.request)).username);
+  const status = await sendFriendRequest(me(s), socialPort(ctx.env, s.userId), target, socialPort(ctx.env, target.userId), ctx.now);
+  return json({ status, user: target }, { status: 201 });
+});
+
+router.on("POST", "/api/friends/requests/:userId/accept", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const fromId = requireId(params, "userId");
+  const friend = await acceptFriendRequest(me(s), socialPort(ctx.env, s.userId), fromId, socialPort(ctx.env, fromId), ctx.now);
+  return json({ friend });
+});
+
+/** Decline an incoming request, cancel an outgoing one, or unfriend. */
+router.on("DELETE", "/api/friends/:userId", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const otherId = requireId(params, "userId");
+  await severFriendship(s.userId, socialPort(ctx.env, s.userId), otherId, socialPort(ctx.env, otherId));
+  return json({ ok: true });
+});
+
+router.on("POST", "/api/blocks", async (ctx) => {
+  const s = requireSession(ctx);
+  const target = await findUser(ctx.env, (await readJson(ctx.request)).username);
+  await blockUser(me(s), socialPort(ctx.env, s.userId), target, socialPort(ctx.env, target.userId), ctx.now);
+  return json({ ok: true, user: target }, { status: 201 });
+});
+
+router.on("DELETE", "/api/blocks/:userId", async (ctx, params) => {
+  const s = requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).unblock(requireId(params, "userId")));
+  return json({ ok: true });
 });
 
 // ----- groups -----
