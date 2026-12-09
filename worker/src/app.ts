@@ -3,7 +3,7 @@ import { validateEmail } from "../../shared/email";
 import { checkPassword } from "../../shared/password";
 import { toIsoDate } from "../../shared/time";
 import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
-import { canAct, canGrant, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
+import { canAct, canGrant, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
 import type { AuditEntry, PrivateEntry } from "../../shared/types";
 import { normalizeUsername, validateUsername } from "../../shared/username";
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
@@ -516,8 +516,18 @@ async function findUser(env: Env, raw: unknown): Promise<Person> {
   return { userId, username: name.value };
 }
 
+/**
+ * Like findUser, for looking someone up to see or befriend them. Accounts that aren't
+ * discoverable (the owner) answer exactly like a username that doesn't exist, except to themselves.
+ */
+async function discoverUser(env: Env, raw: unknown, viewerId: string | null): Promise<Person> {
+  const user = await findUser(env, raw);
+  if (user.userId !== viewerId && !isDiscoverable(await unwrap(registry(env).staffRole(user.userId)))) throw new AppError(404, "User not found");
+  return user;
+}
+
 router.on("GET", "/api/users/:username", async (ctx, params) => {
-  const user = await findUser(ctx.env, params.username);
+  const user = await discoverUser(ctx.env, params.username, ctx.session?.userId ?? null);
   return json(await unwrap(userObj(ctx.env, user.userId).getPublicProfile()));
 });
 
@@ -550,7 +560,7 @@ router.on("GET", "/api/me/social", async (ctx) => {
 
 router.on("POST", "/api/friends/requests", async (ctx) => {
   const s = await requireSession(ctx);
-  const target = await findUser(ctx.env, (await readJson(ctx.request)).username);
+  const target = await discoverUser(ctx.env, (await readJson(ctx.request)).username, s.userId);
   const status = await sendFriendRequest(me(s), socialPort(ctx.env, s.userId), target, socialPort(ctx.env, target.userId), ctx.now);
   return json({ status, user: target }, { status: 201 });
 });

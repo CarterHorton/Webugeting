@@ -25,6 +25,14 @@ export function isRole(v: unknown): v is Role {
   return typeof v === "string" && (ROLES as readonly string[]).includes(v);
 }
 
+/**
+ * Whether other people can find this account by username (profile page, friend requests).
+ * The owner can't be looked up, so nobody can target them; they can still reach out first.
+ */
+export function isDiscoverable(role: Role): boolean {
+  return role !== "owner";
+}
+
 export function isStaff(role: Role): boolean {
   return RANK[role] >= RANK.moderator;
 }

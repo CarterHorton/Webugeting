@@ -63,6 +63,7 @@ export class RegistryDO extends EncryptedDurableObject<RegistryService> {
   async listActiveGroups() { return capture(async () => (await this.service()).listActiveGroups()); }
   async listUsers(prefix: string, after: string | null, limit: number) { return capture(async () => (await this.service()).listUsers(prefix, after, limit)); }
   async setStaffRole(userId: string, role: Role) { return capture(async () => (await this.service()).setStaffRole(userId, role)); }
+  async staffRole(userId: string) { return capture(async () => (await this.service()).staffRole(userId)); }
   async listStaff() { return capture(async () => (await this.service()).listStaff()); }
   async claimOwner(userId: string) { return capture(async () => (await this.service()).claimOwner(userId)); }
   async audit(entry: AuditEntry) { return capture(async () => (await this.service()).audit(entry)); }

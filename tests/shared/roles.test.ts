@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAct, canGrant, isStaff, validateReason } from "../../shared/roles";
+import { canAct, canGrant, isDiscoverable, isStaff, validateReason } from "../../shared/roles";
 
 describe("staff permissions", () => {
   it("knows who is staff", () => {
@@ -41,6 +41,11 @@ describe("staff permissions", () => {
     expect(canGrant("owner", "user", "owner")).toBe(false);
     expect(canGrant("moderator", "user", "moderator")).toBe(false);
     expect(canGrant("owner", "user", "user")).toBe(false); // no change
+  });
+
+  it("only the owner is hidden from username lookups", () => {
+    expect(isDiscoverable("owner")).toBe(false);
+    expect(["user", "moderator", "admin"].every((r) => isDiscoverable(r as "user"))).toBe(true);
   });
 
   it("requires a real reason for sensitive actions", () => {
