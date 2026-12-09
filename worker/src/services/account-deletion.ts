@@ -1,0 +1,84 @@
+import { addDays } from "../../../shared/time";
+import type { PrivateEntry } from "../../../shared/types";
+import { AppError } from "../errors";
+import { globalContributionCents, RETAIN_DAYS } from "./global-stats-service";
+
+/**
+ * One unit of the background purge that runs after someone deletes their account.
+ * Each step is safe to repeat, so a batch that fails part-way can simply run again.
+ */
+export type DeletionStep =
+  /** Take their shared earnings back out of the anonymous app-wide totals. */
+  | { kind: "global"; categoryId: string; date: string; cents: number }
+  /** Remove them from a group (entries, chat, leaderboards); deletes the group if they were the last member. */
+  | { kind: "group"; groupId: string }
+  /** Remove them from another user's friends, requests, blocks, invites and inbox. */
+  | { kind: "person"; userId: string }
+  /** Delete the whole direct-message conversation with this person. */
+  | { kind: "dm"; peerId: string };
+
+export interface DeletionInput {
+  entries: readonly PrivateEntry[];
+  /** Current groups plus every group they ever left. */
+  groupIds: readonly string[];
+  /** Friends, requests, blocks, and people who blocked them. */
+  connectedUserIds: readonly string[];
+  /** Everyone they have a direct-message conversation with. */
+  conversationPeerIds: readonly string[];
+  today: string;
+}
+
+/** Everything that must happen outside the user's own object, in the order it runs. */
+export function planDeletion(input: DeletionInput): DeletionStep[] {
+  const steps: DeletionStep[] = [];
+
+  // Only shared entries were ever counted, and days older than RETAIN_DAYS are already gone.
+  const oldest = addDays(input.today, -RETAIN_DAYS);
+  const totals = new Map<string, number>();
+  for (const e of input.entries) {
+    if (e.groupIds.length === 0 || e.date < oldest) continue;
+    const cents = globalContributionCents(e);
+    if (cents <= 0) continue;
+    const key = `${e.date}|${e.categoryId}`;
+    totals.set(key, (totals.get(key) ?? 0) + cents);
+  }
+  for (const [key, cents] of totals) {
+    const [date = "", categoryId = ""] = key.split("|");
+    steps.push({ kind: "global", categoryId, date, cents });
+  }
+
+  const groups = new Set([...input.groupIds, ...input.entries.flatMap((e) => e.groupIds)]);
+  for (const groupId of groups) steps.push({ kind: "group", groupId });
+  for (const peerId of new Set(input.conversationPeerIds)) steps.push({ kind: "dm", peerId });
+  for (const userId of new Set([...input.connectedUserIds, ...input.conversationPeerIds])) steps.push({ kind: "person", userId });
+  return steps;
+}
+
+export interface DeletionPorts {
+  subtractGlobal(categoryId: string, date: string, cents: number): Promise<void>;
+  purgeGroup(groupId: string): Promise<void>;
+  forgetPerson(userId: string): Promise<void>;
+  deleteConversation(peerId: string): Promise<void>;
+}
+
+/**
+ * Runs up to `max` steps and returns what's left. Stops at the first failure (leaving that
+ * step first in line) so the caller can retry later. A person or group that no longer exists
+ * (404) counts as done.
+ */
+export async function runDeletionSteps(steps: readonly DeletionStep[], ports: DeletionPorts, max: number): Promise<{ remaining: DeletionStep[]; error?: unknown }> {
+  let i = 0;
+  for (; i < steps.length && i < max; i++) {
+    const step = steps[i] as DeletionStep;
+    try {
+      if (step.kind === "global") await ports.subtractGlobal(step.categoryId, step.date, step.cents);
+      else if (step.kind === "group") await ports.purgeGroup(step.groupId);
+      else if (step.kind === "person") await ports.forgetPerson(step.userId);
+      else await ports.deleteConversation(step.peerId);
+    } catch (e) {
+      if (e instanceof AppError && e.status === 404) continue;
+      return { remaining: steps.slice(i), error: e };
+    }
+  }
+  return { remaining: steps.slice(i) };
+}

@@ -1,5 +1,4 @@
 import { isDefaultCategory } from "../../shared/categories";
-import { scoreCents } from "../../shared/leaderboard";
 import { validateEmail } from "../../shared/email";
 import { checkPassword } from "../../shared/password";
 import { toIsoDate } from "../../shared/time";
@@ -10,7 +9,7 @@ import { clearSessionCookie, createSessionCookie, readSession, type Session } fr
 import { GoogleStrategy, LocalStrategy } from "./auth/strategies";
 import { decryptJson, encryptJson } from "./crypto/aes";
 import { fromBase64Url, randomId, toBase64Url } from "./crypto/encoding";
-import { deriveAesKey, deriveHmacKey, importMasterKey } from "./crypto/keys";
+import { deriveAesKey, deriveHmacKey, emailIndexKey, importMasterKey } from "./crypto/keys";
 import { hashPassword } from "./crypto/password";
 import { blindIndex, signToken, verifyToken } from "./crypto/tokens";
 import type { Env } from "./env";
@@ -18,6 +17,7 @@ import { emailSenderFor, googleOnlyResetEmail, passwordResetEmail } from "./emai
 import { AppError, badRequest, unwrap } from "./errors";
 import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
+import { globalContributionCents } from "./services/global-stats-service";
 import { RESET_TTL_MS } from "./services/password-reset";
 import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, unblockUser, type SocialPort } from "./services/friend-flows";
 import { directChatName } from "./services/direct-chat-service";
@@ -59,7 +59,7 @@ function keys(env: Env): Promise<Keys> {
       keys: (async () => {
         const m = await importMasterKey(env.MASTER_KEY);
         return {
-          emailIndex: await deriveHmacKey(m, "email-index"),
+          emailIndex: await emailIndexKey(m),
           googleIndex: await deriveHmacKey(m, "google-index"),
           pending: await deriveAesKey(m, "pending-signup"),
           oauthState: await deriveHmacKey(m, "oauth-state"),
@@ -409,14 +409,9 @@ router.on("POST", "/api/me/entries", async (ctx) => {
   const entry: PrivateEntry = { id, ...v.value, groupIds: accepted, createdAt: ctx.now };
   await unwrap(userObj(env, s.userId).addEntry(entry));
   // Private entries stay private: only entries shared with a group feed the (anonymous) global stats.
-  if (accepted.length > 0) await unwrap(globalStats(env).record(entry.categoryId, globalProfitCents(entry), entry.date));
+  if (accepted.length > 0) await unwrap(globalStats(env).record(entry.categoryId, globalContributionCents(entry), entry.date));
   return json({ entry, errors }, { status: 201 });
 });
-
-/** "Most profitable" categories: an entry adds what it earned minus what it cost, never below zero. */
-function globalProfitCents(e: { amountCents: number; expenseCents?: number }): number {
-  return Math.max(0, scoreCents(e, "profit"));
-}
 
 router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
   const s = await requireSession(ctx);
@@ -424,7 +419,7 @@ router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
   const id = requireId(params, "id");
   const entry = await unwrap(userObj(env, s.userId).deleteEntry(id, ctx.now));
   for (const gid of entry.groupIds) await unwrap(groupObj(env, gid).removeEntry(s.userId, id, ctx.now));
-  if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalProfitCents(entry), entry.date));
+  if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalContributionCents(entry), entry.date));
   return json({ ok: true });
 });
 

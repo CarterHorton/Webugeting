@@ -85,6 +85,12 @@ export class RegistryService {
     return this.store.get<string>(`invite:${code}`);
   }
 
+  /** A group deleted because its last member deleted their account. */
+  async forgetGroup(groupId: string, inviteCode: string | null): Promise<void> {
+    await this.store.delete(`group:${groupId}`);
+    if (inviteCode && (await this.store.get<string>(`invite:${inviteCode}`)) === groupId) await this.store.delete(`invite:${inviteCode}`);
+  }
+
   async deleteInvite(code: string): Promise<void> {
     await this.store.delete(`invite:${code}`);
   }

@@ -1,12 +1,18 @@
 import { globalCategoryId } from "../../../shared/categories";
-import { topCategories } from "../../../shared/leaderboard";
+import { scoreCents, topCategories } from "../../../shared/leaderboard";
 import { addDays, toIsoDate } from "../../../shared/time";
 import type { GlobalStats } from "../../../shared/types";
 import type { EncryptedStore } from "../storage/encrypted-store";
 
 /** Trailing window for "most profitable categories right now" (see QUESTIONS.md). */
 export const GLOBAL_WINDOW_DAYS = 30;
-const RETAIN_DAYS = 60;
+/** Daily totals older than this are deleted when the top 5 is published. */
+export const RETAIN_DAYS = 60;
+
+/** What a shared entry adds to "most profitable categories": earned minus spent, never below zero. */
+export function globalContributionCents(e: { amountCents: number; expenseCents?: number }): number {
+  return Math.max(0, scoreCents(e, "profit"));
+}
 
 type DayTotals = Record<string, number>;
 

@@ -231,8 +231,43 @@ export class UserService {
     await this.store.put("groups", groups);
   }
 
+  /** Leaving keeps their entries and messages in the group, so remember it for account deletion. */
   async removeGroup(id: string): Promise<void> {
     await this.store.put("groups", (await this.listGroups()).filter((g) => g.id !== id));
+    const past = (await this.store.get<string[]>("pastGroups")) ?? [];
+    if (!past.includes(id)) await this.store.put("pastGroups", [...past, id]);
+  }
+
+  // ----- account deletion -----
+
+  /** Everything needed to purge this account from the rest of the app, read before it is wiped. */
+  async collectForDeletion(): Promise<{
+    username: string;
+    email: string;
+    googleIndex: string | null;
+    entries: PrivateEntry[];
+    groupIds: string[];
+    connectedUserIds: string[];
+    conversationPeerIds: string[];
+  }> {
+    const r = await this.record();
+    const past = (await this.store.get<string[]>("pastGroups")) ?? [];
+    return {
+      username: r.username,
+      email: r.email,
+      googleIndex: r.googleIndex ?? null,
+      entries: await this.listEntries(),
+      groupIds: [...new Set([...(await this.listGroups()).map((g) => g.id), ...past])],
+      connectedUserIds: await this.social.connectedUserIds(),
+      conversationPeerIds: (await this.inbox.list()).map((c) => c.userId),
+    };
+  }
+
+  /** Removes a deleted user from this account's friends, blocks, invites and inbox. */
+  async forgetUser(userId: string): Promise<void> {
+    if (!(await this.isActive())) return;
+    await this.social.forget(userId);
+    await this.inbox.forget(userId);
   }
 
   // ----- public profile -----

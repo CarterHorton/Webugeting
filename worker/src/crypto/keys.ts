@@ -39,6 +39,11 @@ export function deriveHmacKey(master: CryptoKey, info: string): Promise<CryptoKe
   );
 }
 
+/** HMAC key for the email blind index. One definition, so the Worker and Durable Objects always agree. */
+export function emailIndexKey(master: CryptoKey): Promise<CryptoKey> {
+  return deriveHmacKey(master, "email-index");
+}
+
 export async function importHmacSecret(secret: string | undefined): Promise<CryptoKey> {
   if (!secret || secret.length < 32) throw new Error("SESSION_SECRET must be at least 32 characters");
   return crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
