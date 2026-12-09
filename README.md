@@ -16,28 +16,31 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURI
 
 ## Getting started
 
-Install dependencies:
+You need Node.js 22 or newer. Then, from the project folder:
 ```powershell
 npm install
 ```
-Create local secrets for the Worker (then edit the two values; generate them with `openssl rand -base64 32` / `48`):
 ```powershell
-Copy-Item .dev.vars.example worker/.dev.vars
+npm run dev
 ```
-Start the API Worker (port 8787) in one terminal:
+That creates `worker/.dev.vars` with fresh local secrets the first time, then starts the API Worker (port 8787) and the web app (port 5173) together. Open http://localhost:5173. Ctrl+C stops both.
+
+To get demo accounts, a challenge, entries, chat, friends and DMs to click around in, run this in a second terminal while `npm run dev` is running:
 ```powershell
-npm run dev:worker
+npm run seed
 ```
-Start the web app (port 5173, proxies /api to the Worker) in another:
-```powershell
-npm run dev:web
-```
-Open http://localhost:5173. Trigger the daily job locally with http://localhost:8787/__scheduled?cron=0+9+*+*+*
+It prints the demo usernames and their (local-only) password. All local data lives in `.wrangler/` and never touches Cloudflare; delete that folder to start from scratch.
+
+Locally, emails (like password-reset links) are printed in the `npm run dev` terminal instead of being sent. Trigger the daily job with http://localhost:8787/__scheduled?cron=0+9+*+*+*
 
 ## Scripts
 
 | Script | What it does |
 |---|---|
+| `npm run dev` | API + web app together, with local secrets created if missing |
+| `npm run seed` | Demo accounts and data in a running local dev server |
+| `npm run setup` | Only create `worker/.dev.vars` (never overwrites) |
+| `npm run dev:worker` / `dev:web` | Start just one of the two |
 | `npm test` | Unit and component tests (Vitest) |
 | `npm run test:coverage` | Same, with coverage |
 | `npm run test:e2e` | End-to-end smoke test against a running `dev:worker` |
