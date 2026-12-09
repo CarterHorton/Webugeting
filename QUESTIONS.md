@@ -137,6 +137,20 @@ Right now deleting is **immediate and can't be undone**: there's no "undo within
 
 > Answer:
 
+### A13. Moderation: when may staff read direct messages?
+You asked for a dashboard to "investigate direct messages for harassment or other terms of service infraction". Built (B25–B29). What it does now: any moderator can open **any** user's conversations, as long as they write a reason, and every opening is logged. Things to decide before launch:
+- **Reports first?** Many apps only let moderators read a conversation after one of its two people reports it. There's no "Report" button yet. Want one, and should review be limited to reported conversations?
+- **Terms of Service and Privacy Policy** must say that messages can be reviewed by moderators, when, and that reviews are logged. The Messages page already shows a short notice to that effect.
+- **Group chats** aren't in the dashboard yet (only DMs). Add them?
+- **Warnings and temporary suspensions** aren't built: suspensions last until lifted.
+
+> Answer:
+
+### A14. Audit log vs. "delete all my data"
+The audit log keeps who did what to whom: usernames, the reason, and the first 200 characters of any message a moderator removed. It is **not** erased when an account is deleted, because enforcement records are usually kept (e.g. to show why someone was banned). That conflicts with A11's "completely remove all of their data". Options: keep it as is (and say so in the Privacy Policy), keep it for a fixed time (e.g. 1 year), or replace a deleted user's name with "deleted user" in old entries. Which?
+
+> Answer:
+
 ---
 
 ## Part B: Small decisions I made (change any you like)
@@ -166,4 +180,9 @@ Right now deleting is **immediate and can't be undone**: there's no "undo within
 | B21 | **Groups after a member is deleted:** published leaderboards are re-ranked without them (other people keep their totals; the week's category totals are recomputed without their money). If they owned the group, the member who joined earliest becomes owner. A group with no one left is deleted entirely, invite code included. | `group-service.ts` `purgeUser`, `shared/leaderboard.ts` |
 | B22 | **Anonymous app-wide totals:** their shared earnings from the last 60 days (all that's kept) are subtracted from the global top-5 data. The published top 5 updates at the next daily run. | `account-deletion.ts` |
 | B23 | **How it runs:** the sign-in, the username and email, and everything in the user's own storage are removed instantly, and every session on every device stops working right away. The rest (groups, other people, conversations) is purged in the background in batches, usually within seconds, and retried every minute until done. This stays within the free-plan limits on requests. | `durable.ts` `UserDO.deleteAccount` |
+| B25 | **Staff roles:** user < moderator < admin < owner. Moderators find users, review DMs, remove messages and suspend. Admins also delete accounts, see emails, read the audit log and appoint moderators. The owner (you) appoints admins. Staff only act on lower ranks, never on themselves, and can't change their own role. | `shared/roles.ts` |
+| B26 | **Becoming owner:** set the `ADMIN_BOOTSTRAP_TOKEN` secret, sign in, open `/admin`, and enter it. It works only while the app has no owner, so it can't be reused later to take over. (Username lists were rejected for this: someone could register a listed name first.) | `docs/CI.md`, `/api/admin/bootstrap` |
+| B27 | **Reasons and audit log:** suspending, lifting, deleting, opening a conversation, and removing a message all need a reason (10–500 characters). Every staff action is logged with who, what, when and why, including each time a conversation is opened. Only admins and the owner can read the log. | `registry-service.ts` |
+| B28 | **Suspension:** signs the person out everywhere (closing open chats) and blocks sign-in with "This account has been suspended"; their data is kept and nothing is shown to others. Lasts until lifted. | `user-service.ts` |
+| B29 | **Admin deletion** is the same full purge as deleting your own account (B20–B23). Non-staff who visit `/api/admin/*` get "Not found", and the Admin link only shows for staff. | `worker/src/app.ts` |
 | B24 | **Confirmation:** type your username; accounts with a password must also enter it (wrong guesses count toward the sign-in lockout). Google-only accounts confirm with the username alone. Want a fresh Google sign-in required too? | `account-deletion.ts`, `Settings.tsx` |

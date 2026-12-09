@@ -1,6 +1,6 @@
 # Hustle Board (Webugeting)
 
-Side-hustle money-making challenges with friends. Someone creates a challenge group and shares an invite link. Everyone logs what they earn each day (with category and an optional "how I made it" note). Every **Sunday at 09:00 UTC** the weekly leaderboard publishes, and opted-in members get an email naming the leader. Groups last anywhere from a week to two years, then become read-only archives. Each group has a private chat. Friends (added by @username) can message each other directly and invite each other to challenges with one click, and anyone can be blocked. Users can permanently delete their account, which purges everything tied to it across the app. The home page shows the top 5 most profitable categories across the app, refreshed daily.
+Side-hustle money-making challenges with friends. Someone creates a challenge group and shares an invite link. Everyone logs what they earn each day (with category and an optional "how I made it" note). Every **Sunday at 09:00 UTC** the weekly leaderboard publishes, and opted-in members get an email naming the leader. Groups last anywhere from a week to two years, then become read-only archives. Each group has a private chat. Friends (added by @username) can message each other directly and invite each other to challenges with one click, and anyone can be blocked. Users can permanently delete their account, which purges everything tied to it across the app. Staff get an Admin dashboard to find users, change roles, suspend or delete accounts, and review reported direct messages, with every action logged. The home page shows the top 5 most profitable categories across the app, refreshed daily.
 
 > **Open questions for the product owner are in [QUESTIONS.md](QUESTIONS.md).**
 
@@ -29,7 +29,7 @@ To get demo accounts, a challenge, entries, chat, friends and DMs to click aroun
 ```powershell
 npm run seed
 ```
-It prints the demo usernames and their (local-only) password. All local data lives in `.wrangler/` and never touches Cloudflare; delete that folder to start from scratch.
+It prints the demo usernames and their (local-only) password. Sign in as `owner` to use the Admin dashboard at http://localhost:5173/admin. All local data lives in `.wrangler/` and never touches Cloudflare; delete that folder to start from scratch.
 
 Locally, emails (like password-reset links) are printed in the `npm run dev` terminal instead of being sent. Trigger the daily job with http://localhost:8787/__scheduled?cron=0+9+*+*+*
 

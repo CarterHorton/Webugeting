@@ -40,6 +40,7 @@ Deploys the API Worker first (including Durable Object migrations), then the Pag
    ```
    Generate values with `openssl rand -base64 32` (MASTER_KEY, exactly 32 bytes) and `openssl rand -base64 48` (SESSION_SECRET).
    Optional: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `RESEND_API_KEY` (email setup: `docs/EMAIL.md`).
+   To become the app's owner (Admin dashboard): `npx wrangler secret put ADMIN_BOOTSTRAP_TOKEN --config worker/wrangler.toml` with a long random value (`openssl rand -hex 24`), then sign in, open `/admin`, and enter it. It only works once, while there's no owner.
    **Back up MASTER_KEY somewhere safe.** Losing it makes all stored data unreadable.
 6. **Set `APP_ORIGIN`** in `worker/wrangler.toml` `[vars]` to your real site origin (no trailing slash).
 7. **Google sign-in** (optional): Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web). Authorized redirect URI: `https://<your-origin>/api/auth/google/callback`.

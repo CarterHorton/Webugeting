@@ -33,6 +33,13 @@ PCI-DSS is out of scope: there are no card or bank connections. The app still st
 - Then a purge plan stored (encrypted) in that same object runs from alarms in batches of 50: group entries, chat and leaderboard rows; DM conversations (both sides); everyone's friend, request, block and invite lists (a hidden "blocked by" index makes block lists findable); and the anonymous global totals. Steps are idempotent and retried every minute on failure. When the plan is done the object is empty.
 - Social and inbox writes refuse to store anything for an account that doesn't exist, so a request racing the deletion can't recreate data under the old id.
 
+## Staff and moderation
+- Roles (`shared/roles.ts`): user < moderator < admin < owner. The Worker checks the caller's role in their own Durable Object on every `/api/admin/*` request; non-staff get 404. Staff act only on lower-ranked accounts and never on themselves.
+- The owner is claimed once with the `ADMIN_BOOTSTRAP_TOKEN` secret (compared as SHA-256 digests in constant time), and only while no owner exists.
+- Reviewing a user's direct messages, removing a message, suspending, lifting a suspension and deleting all require a written reason, and every staff action is appended to an encrypted audit log in the registry Durable Object (admins and the owner can read it). Opening a conversation is logged every time.
+- Suspension revokes all sessions (session version bump), closes open WebSockets, and blocks issuing new sessions.
+- Known gap: no "Report" button yet, so review isn't limited to reported conversations (QUESTIONS.md A13). The audit log outlives account deletion (A14).
+
 ## Google OAuth
 - The OAuth handshake uses the **Arctic** library (`GoogleStrategy` in `worker/src/auth/strategies.ts`).
 - Authorization code flow with **PKCE** plus a signed, short-lived `state` cookie.
