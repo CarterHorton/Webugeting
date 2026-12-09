@@ -47,6 +47,10 @@ And should privacy settings have a "friends only" level between public and priva
 > - You must unblock someone before sending them a request.
 > - Limits: 500 friends, 100 outgoing pending requests. Past 200 waiting incoming requests, new ones are dropped (anti-spam).
 >
+> - Any member (not just the owner) can invite a friend to a challenge. Joining that way needs no invite link, but the inviter must still be in the group.
+> - Blocking doesn't remove anyone from a challenge you share. Their group chat messages are hidden from you, but leaderboards stay complete.
+> - Direct messages: you can read old messages after unfriending, but you can't send new ones.
+>
 > **Still open:** a "friends only" privacy level for profile fields. It's easy to add if you want it.
 
 ### A4. "Posting": is there a social feed?

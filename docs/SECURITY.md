@@ -51,6 +51,7 @@ SSL/TLS → Edge Certificates → **Minimum TLS Version: TLS 1.3**, and enable *
 - Invite codes are 96-bit random and can be reset by the owner. Only the owner sees the code.
 - Public profiles pass through one filter (`shared/privacy.ts → toPublicProfile`). Everything defaults to hidden.
 - The API Worker has `workers_dev = false`, so it is reachable only through the Pages service binding.
+- Direct messages are encrypted at rest like everything else (per-conversation AES-256-GCM key) and can only be sent between people who are friends on both sides. Blocking ends the friendship, so it immediately stops new messages, friend requests and challenge invites. The blocked person isn't told.
 
 ## Known gaps (see QUESTIONS.md)
-No password reset or email verification yet (both need an email provider). No server-side session revocation. No account deletion or export. No chat moderation tools. Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
+No password reset or email verification yet (both need an email provider). No server-side session revocation. No account deletion or export. No chat moderation or reporting tools (blocking is per user). Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
