@@ -6,6 +6,7 @@ import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 import { INITIAL_LOGIN_STATE, isLocked, nextLoginState, type LoginState } from "./lockout";
+import { InboxService } from "./direct-chat-service";
 import { SocialService } from "./social-service";
 
 export interface UserRecord {
@@ -48,9 +49,12 @@ export interface GroupRef {
 export class UserService {
   /** Friends, requests and blocks share the user's encrypted store. */
   readonly social: SocialService;
+  /** Direct-message inbox (the messages themselves live in DirectChatDO). */
+  readonly inbox: InboxService;
 
   constructor(private readonly store: EncryptedStore) {
     this.social = new SocialService(store);
+    this.inbox = new InboxService(store);
   }
 
   private async record(): Promise<UserRecord> {

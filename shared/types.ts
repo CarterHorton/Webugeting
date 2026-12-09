@@ -108,3 +108,12 @@ export interface SocialSummary {
   outgoing: PersonRef[];
   blocked: PersonRef[];
 }
+
+/** One row of the direct-message inbox. */
+export interface Conversation {
+  userId: string;
+  username: string;
+  lastAt: number;
+  /** Messages from them since you last opened the conversation. */
+  unread: number;
+}

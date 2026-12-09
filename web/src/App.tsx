@@ -9,6 +9,7 @@ import { GroupPage } from "./pages/GroupPage";
 import { Home } from "./pages/Home";
 import { Join } from "./pages/Join";
 import { Login } from "./pages/Login";
+import { Messages } from "./pages/Messages";
 import { Profile } from "./pages/Profile";
 import { Register } from "./pages/Register";
 import { Settings } from "./pages/Settings";
@@ -35,6 +36,7 @@ export function App() {
             <>
               <NavLink to="/dashboard">Dashboard</NavLink>
               <NavLink to="/friends">Friends</NavLink>
+              <NavLink to="/messages">Messages</NavLink>
               <NavLink to={`/u/${me.username}`}>@{me.username}</NavLink>
               <NavLink to="/settings">Settings</NavLink>
               <button
@@ -69,6 +71,8 @@ export function App() {
           <Route path="/groups/new" element={<RequireAuth><CreateGroup /></RequireAuth>} />
           <Route path="/groups/:id" element={<RequireAuth><GroupPage /></RequireAuth>} />
           <Route path="/friends" element={<RequireAuth><Friends /></RequireAuth>} />
+          <Route path="/messages" element={<RequireAuth><Messages /></RequireAuth>} />
+          <Route path="/messages/:username" element={<RequireAuth><Messages /></RequireAuth>} />
           <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
           <Route path="*" element={<p>Page not found. <Link to="/">Go home</Link></p>} />
         </Routes>

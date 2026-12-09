@@ -18,6 +18,7 @@ import { AppError, badRequest, unwrap } from "./errors";
 import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
 import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, type SocialPort } from "./services/friend-flows";
+import { directChatName } from "./services/direct-chat-service";
 import type { IncomingResult, Person } from "./services/social-service";
 
 interface Ctx {
@@ -35,6 +36,7 @@ const registry = (env: Env) => env.REGISTRY.get(env.REGISTRY.idFromName("global"
 const globalStats = (env: Env) => env.GLOBAL_STATS.get(env.GLOBAL_STATS.idFromName("global"));
 const userObj = (env: Env, userId: string) => env.USERS.get(env.USERS.idFromName(userId));
 const groupObj = (env: Env, groupId: string) => env.GROUPS.get(env.GROUPS.idFromName(groupId));
+const dmObj = (env: Env, a: string, b: string) => env.DIRECT_CHATS.get(env.DIRECT_CHATS.idFromName(directChatName(a, b)));
 
 // ---------------------------------------------------------------------------------
 // Derived keys (cached per isolate)
@@ -426,6 +428,51 @@ router.on("POST", "/api/blocks", async (ctx) => {
   const target = await findUser(ctx.env, (await readJson(ctx.request)).username);
   await blockUser(me(s), socialPort(ctx.env, s.userId), target, socialPort(ctx.env, target.userId), ctx.now);
   return json({ ok: true, user: target }, { status: 201 });
+});
+
+// ----- direct messages (friends only) -----
+
+router.on("GET", "/api/dms", async (ctx) => {
+  const s = requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).listConversations()));
+});
+
+router.on("GET", "/api/dms/:username/messages", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const peer = await findUser(ctx.env, params.username);
+  const beforeRaw = ctx.url.searchParams.get("before");
+  const before = beforeRaw && /^\d{1,15}$/.test(beforeRaw) ? Number(beforeRaw) : null;
+  const limit = Number(ctx.url.searchParams.get("limit") ?? "50") || 50;
+  const messages = await unwrap(dmObj(ctx.env, s.userId, peer.userId).list(s.userId, before, limit));
+  if (before === null) await unwrap(userObj(ctx.env, s.userId).markConversationRead(peer.userId));
+  return json(messages);
+});
+
+router.on("POST", "/api/dms/:username/messages", async (ctx, params) => {
+  const s = requireSession(ctx);
+  const peer = await findUser(ctx.env, params.username);
+  // Both sides must still list each other as friends (blocking removes the friendship).
+  const [mine, theirs] = await Promise.all([
+    unwrap(userObj(ctx.env, s.userId).isFriend(peer.userId)),
+    unwrap(userObj(ctx.env, peer.userId).isFriend(s.userId)),
+  ]);
+  if (!mine || !theirs) throw new AppError(403, `You can only message friends. Add @${peer.username} as a friend first.`);
+  const body = await readJson(ctx.request);
+  const msg = await unwrap(dmObj(ctx.env, s.userId, peer.userId).send(me(s), peer, String(body.text ?? ""), ctx.now));
+  await Promise.all([
+    unwrap(userObj(ctx.env, s.userId).touchConversation(peer, msg.sentAt, false)),
+    unwrap(userObj(ctx.env, peer.userId).touchConversation(me(s), msg.sentAt, true)),
+  ]);
+  return json(msg, { status: 201 });
+});
+
+router.on("GET", "/api/dms/:username/socket", async (ctx, params) => {
+  const s = requireSession(ctx);
+  if (ctx.request.headers.get("Upgrade") !== "websocket") throw new AppError(426, "Expected WebSocket");
+  if (ctx.request.headers.get("Origin") !== ctx.env.APP_ORIGIN) throw new AppError(403, "Cross-site request blocked");
+  const peer = await findUser(ctx.env, params.username);
+  const headers = new Headers({ Upgrade: "websocket", "X-User-Id": s.userId });
+  return dmObj(ctx.env, s.userId, peer.userId).fetch(new Request("https://dm/socket", { headers }));
 });
 
 router.on("DELETE", "/api/blocks/:userId", async (ctx, params) => {

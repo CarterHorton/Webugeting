@@ -89,7 +89,10 @@ export function Friends() {
               {social.friends.map((p) => (
                 <li key={p.userId} className="row spread">
                   <Link to={`/u/${p.username}`}>@{p.username}</Link>
-                  <button className="link danger" onClick={() => confirm(`Remove @${p.username} as a friend?`) && remove(p, "Removed")}>Remove</button>
+                  <span className="row">
+                    <Link to={`/messages/${p.username}`} className="button">Message</Link>
+                    <button className="link danger" onClick={() => confirm(`Remove @${p.username} as a friend?`) && remove(p, "Removed")}>Remove</button>
+                  </span>
                 </li>
               ))}
             </ul>

@@ -6,6 +6,7 @@ import { randomId } from "./crypto/encoding";
 import type { Env } from "./env";
 import { AppError, capture } from "./errors";
 import { EncryptedStore, type RawStorage } from "./storage/encrypted-store";
+import { DirectChatService } from "./services/direct-chat-service";
 import { GlobalStatsService } from "./services/global-stats-service";
 import { GroupService, type NewGroup, type UserRef } from "./services/group-service";
 import { RegistryService, type AccountClaim } from "./services/registry-service";
@@ -90,6 +91,56 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async removeIncoming(id: string) { return capture(async () => (await this.social()).removeIncoming(id)); }
   async block(meId: string, target: Person, now: number) { return capture(async () => (await this.social()).block(meId, target, now)); }
   async unblock(id: string) { return capture(async () => (await this.social()).unblock(id)); }
+
+  // ----- direct-message inbox -----
+  async listConversations() { return capture(async () => (await this.service()).inbox.list()); }
+  async touchConversation(peer: Person, at: number, fromPeer: boolean) { return capture(async () => (await this.service()).inbox.touch(peer, at, fromPeer)); }
+  async markConversationRead(peerId: string) { return capture(async () => (await this.service()).inbox.markRead(peerId)); }
+}
+
+/**
+ * One per pair of users (see directChatName). New messages are pushed to both people's
+ * open sockets. Sockets are receive-only: sending goes through the Worker's REST route,
+ * which checks that the two are still friends first.
+ */
+export class DirectChatDO extends EncryptedDurableObject<DirectChatService> {
+  protected readonly namespace = "dm";
+  protected build(store: EncryptedStore) {
+    return new DirectChatService(store);
+  }
+  async list(userId: string, before: number | null, limit: number) { return capture(async () => (await this.service()).list(userId, before, limit)); }
+  async send(from: Person, to: Person, text: string, now: number) {
+    return capture(async () => {
+      const msg = await (await this.service()).post(from, to, text, randomId(), now);
+      const payload = JSON.stringify({ type: "message", message: msg });
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          ws.send(payload);
+        } catch {
+          // Already closed; the runtime cleans it up.
+        }
+      }
+      return msg;
+    });
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
+    // Set by the API Worker after authenticating; this object isn't reachable from the internet.
+    const userId = request.headers.get("X-User-Id");
+    if (!userId) return new Response("Unauthorized", { status: 401 });
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1], [userId]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  override async webSocketMessage(): Promise<void> {
+    // Receive-only.
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    ws.close(code === 1005 ? 1000 : code, "closing");
+  }
 }
 
 export class GlobalStatsDO extends EncryptedDurableObject<GlobalStatsService> {

@@ -173,6 +173,33 @@ check("blocked request is dropped", r.data?.incoming?.length === 0 && r.data?.bl
 r = await a("/friends/requests", { body: { username: `nobody${s}` } });
 check("unknown username 404", r.status === 404);
 
+// ----- direct messages -----
+r = await a(`/dms/bob${s}/messages`, { body: { text: "hey friend" } });
+check("friends can DM", r.status === 201 && r.data.text === "hey friend", JSON.stringify(r.data));
+r = await b("/dms");
+check("DM shows as unread", r.data?.[0]?.username === `alice${s}` && r.data[0].unread === 1, JSON.stringify(r.data));
+r = await b(`/dms/alice${s}/messages`);
+check("DM history", r.data?.[0]?.text === "hey friend");
+r = await b("/dms");
+check("opening a DM marks it read", r.data?.[0]?.unread === 0);
+r = await c(`/dms/alice${s}/messages`, { body: { text: "hi" } });
+check("non-friends can't DM", r.status === 403);
+const dmLive = await new Promise((resolve) => {
+  const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/dms/alice${s}/socket`, { headers: { Cookie: b.cookie(), Origin: ORIGIN } });
+  const t = setTimeout(() => resolve("timeout"), 5000);
+  ws.onopen = () => a(`/dms/bob${s}/messages`, { body: { text: "live dm" } });
+  ws.onmessage = (ev) => {
+    clearTimeout(t);
+    ws.close();
+    resolve(String(ev.data));
+  };
+  ws.onerror = () => {
+    clearTimeout(t);
+    resolve("error");
+  };
+});
+check("DM arrives live over websocket", dmLive.includes("live dm"), dmLive);
+
 const cron = await fetch(`${BASE}/__scheduled?cron=0+9+*+*+*`);
 check("cron trigger (needs --test-scheduled)", cron.ok);
 r = await anon("/global/top-categories");

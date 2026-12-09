@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api, errorText } from "../api";
 import { personNamed, relationTo, useSocial } from "../lib/social";
 
@@ -42,6 +43,7 @@ export function FriendActions({ username }: { username: string }) {
         {relation === "friend" && (
           <>
             <span className="badge active">Friends</span>
+            <Link to={`/messages/${username}`} className="button">Message</Link>
             <button className="link" onClick={() => confirm(`Remove @${username} as a friend?`) && sever()}>Remove friend</button>
           </>
         )}

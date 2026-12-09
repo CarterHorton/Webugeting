@@ -4,11 +4,26 @@ import type { ChatMessage } from "../../../shared/types";
 import { CHAT_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 
+export interface ChatProps {
+  /** REST path for history (GET, `?limit&before`) and sending (POST), e.g. `/groups/abc/messages`. */
+  messagesPath: string;
+  /** WebSocket path under /api for live messages. */
+  socketPath: string;
+  /** Group chat sends over the socket; direct messages always POST so the Worker can check friendship. */
+  sendViaSocket: boolean;
+  myUserId: string;
+  readOnly: boolean;
+  readOnlyText?: string;
+  label: string;
+  placeholder: string;
+  emptyText: string;
+}
+
 /**
- * Group chat over a WebSocket to the group's Durable Object (wss:// = TLS in transit).
- * History loads over REST; new messages arrive live. Falls back to POST if the socket is down.
+ * Chat over a WebSocket to a Durable Object (wss:// = TLS in transit). History loads over
+ * REST; new messages arrive live. Sending falls back to POST when the socket is down.
  */
-export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserId: string; readOnly: boolean }) {
+export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOnly, readOnlyText, label, placeholder, emptyText }: ChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -19,7 +34,7 @@ export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserI
 
   useEffect(() => {
     let cancelled = false;
-    api<ChatMessage[]>(`/groups/${groupId}/messages?limit=50`)
+    api<ChatMessage[]>(`${messagesPath}?limit=50`)
       .then((m) => {
         if (cancelled) return;
         setMessages(m);
@@ -32,7 +47,7 @@ export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserI
     const connect = () => {
       if (cancelled || readOnly) return;
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      const sock = new WebSocket(`${proto}://${location.host}/api/groups/${groupId}/chat`);
+      const sock = new WebSocket(`${proto}://${location.host}/api${socketPath}`);
       ws.current = sock;
       sock.onopen = () => {
         retry = 0;
@@ -57,7 +72,7 @@ export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserI
       if (timer) clearTimeout(timer);
       ws.current?.close();
     };
-  }, [groupId, readOnly]);
+  }, [messagesPath, socketPath, readOnly]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
@@ -67,7 +82,7 @@ export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserI
     const first = messages[0];
     if (!first) return;
     try {
-      const older = await api<ChatMessage[]>(`/groups/${groupId}/messages?limit=50&before=${first.sentAt}`);
+      const older = await api<ChatMessage[]>(`${messagesPath}?limit=50&before=${first.sentAt}`);
       setHasMore(older.length === 50);
       setMessages((prev) => [...older, ...prev]);
     } catch (e) {
@@ -80,12 +95,13 @@ export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserI
     const t = text.trim();
     if (!t) return;
     setError("");
-    if (ws.current?.readyState === WebSocket.OPEN) {
+    if (sendViaSocket && ws.current?.readyState === WebSocket.OPEN) {
       ws.current.send(JSON.stringify({ type: "send", text: t }));
     } else {
       try {
-        const msg = await api<ChatMessage>(`/groups/${groupId}/messages`, { body: { text: t } });
-        setMessages((prev) => [...prev, msg]);
+        const msg = await api<ChatMessage>(messagesPath, { body: { text: t } });
+        // The socket may have delivered it already.
+        setMessages((prev) => (prev.some((p) => p.id === msg.id) ? prev : [...prev, msg]));
       } catch (err) {
         setError(errorText(err));
         return;
@@ -95,14 +111,14 @@ export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserI
   }
 
   return (
-    <section className="chat" aria-label="Group chat">
+    <section className="chat" aria-label={label}>
       <div className="chat-log" role="log" aria-live="polite">
         {hasMore && messages.length > 0 && (
           <button className="link" onClick={loadOlder}>
             Load older messages
           </button>
         )}
-        {messages.length === 0 && <p className="muted">No messages yet. Share an idea or cheer someone on!</p>}
+        {messages.length === 0 && <p className="muted">{emptyText}</p>}
         {messages.map((m) => (
           <div key={m.id} className={`msg ${m.userId === myUserId ? "mine" : ""}`}>
             <div className="msg-meta">
@@ -117,7 +133,7 @@ export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserI
         <div ref={bottom} />
       </div>
       {readOnly ? (
-        <p className="muted">This challenge has ended. Chat is read-only.</p>
+        <p className="muted">{readOnlyText}</p>
       ) : (
         <form onSubmit={send} className="chat-form">
           <input
@@ -125,7 +141,7 @@ export function Chat({ groupId, myUserId, readOnly }: { groupId: string; myUserI
             value={text}
             maxLength={CHAT_MAX}
             onChange={(e) => setText(e.target.value)}
-            placeholder={connected ? "Message the group…" : "Connecting… (messages still send)"}
+            placeholder={connected ? placeholder : "Connecting… (messages still send)"}
           />
           <button type="submit" disabled={!text.trim()}>
             Send

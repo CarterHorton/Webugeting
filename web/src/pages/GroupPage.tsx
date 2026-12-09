@@ -59,7 +59,19 @@ export function GroupPage() {
       </nav>
       {tab === "leaderboard" && <LeaderboardTab group={group} entries={entries} myId={me.userId} />}
       {tab === "activity" && <ActivityTab group={group} entries={entries} />}
-      {tab === "chat" && <Chat groupId={group.id} myUserId={me.userId} readOnly={group.status === "archived"} />}
+      {tab === "chat" && (
+        <Chat
+          messagesPath={`/groups/${group.id}/messages`}
+          socketPath={`/groups/${group.id}/chat`}
+          sendViaSocket
+          myUserId={me.userId}
+          readOnly={group.status === "archived"}
+          readOnlyText="This challenge has ended. Chat is read-only."
+          label="Group chat"
+          placeholder="Message the group…"
+          emptyText="No messages yet. Share an idea or cheer someone on!"
+        />
+      )}
       {tab === "members" && <MembersTab group={group} setGroup={setGroup} myId={me.userId} hasEntries={entries.length > 0} />}
     </>
   );

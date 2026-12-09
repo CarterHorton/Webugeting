@@ -41,9 +41,17 @@ class_name = "GroupDO"
 name = "GLOBAL_STATS"
 class_name = "GlobalStatsDO"
 
+[[durable_objects.bindings]]
+name = "DIRECT_CHATS"
+class_name = "DirectChatDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RegistryDO", "UserDO", "GroupDO", "GlobalStatsDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["DirectChatDO"]
 
 [observability]
 enabled = true

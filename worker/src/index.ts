@@ -4,7 +4,7 @@ import { emailSenderFor } from "./email";
 import type { Env } from "./env";
 import { unwrap } from "./errors";
 
-export { GlobalStatsDO, GroupDO, RegistryDO, UserDO } from "./durable";
+export { DirectChatDO, GlobalStatsDO, GroupDO, RegistryDO, UserDO } from "./durable";
 
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
