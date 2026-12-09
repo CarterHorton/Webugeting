@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { DEFAULT_PRIVACY, type PrivacySettings } from "../../../shared/privacy";
 import type { Me } from "../../../shared/types";
 import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
@@ -69,6 +69,73 @@ export function Settings() {
       <p>
         Google: {me.hasGoogle ? "linked" : <a href="/api/auth/google?mode=link">Link Google account</a>}
       </p>
+      <DeleteAccount me={me} />
     </section>
+  );
+}
+
+/** Permanently deletes the account. Asks for the username (and password, if set) first. */
+export function DeleteAccount({ me }: { me: Me }) {
+  const { setMe } = useAuth();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api("/me", { method: "DELETE", body: { confirm, password } });
+      setMe(null);
+      navigate("/?deleted=1", { replace: true });
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="danger-zone">
+      <h2>Delete account</h2>
+      {!open ? (
+        <button type="button" className="danger" onClick={() => setOpen(true)}>
+          Delete my account…
+        </button>
+      ) : (
+        <form onSubmit={submit} className="stack">
+          <p>This permanently deletes everything tied to your account, and it can't be undone:</p>
+          <ul className="small">
+            <li>Your profile, entries, notes and settings</li>
+            <li>Your entries, chat messages and leaderboard rows in every group (groups you own pass to the longest-standing member; groups with nobody else are deleted)</li>
+            <li>All your direct-message conversations, for both people</li>
+            <li>You disappear from everyone's friends, requests and block lists</li>
+          </ul>
+          <p className="muted small">You'll be signed out everywhere right away. Your username and email become free to use again.</p>
+          <label>
+            Type <strong>{me.username}</strong> to confirm
+            <input value={confirm} autoComplete="off" onChange={(e) => setConfirm(e.target.value)} />
+          </label>
+          {me.hasPassword && (
+            <label>
+              Password
+              <input type="password" value={password} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)} />
+            </label>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <div className="row">
+            <button type="submit" className="danger" disabled={busy || confirm.trim().replace(/^@/, "").toLowerCase() !== me.username}>
+              {busy ? "Deleting…" : "Permanently delete my account"}
+            </button>
+            <button type="button" className="secondary" onClick={() => setOpen(false)} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }

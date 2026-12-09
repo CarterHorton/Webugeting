@@ -10,13 +10,14 @@ import { GoogleStrategy, LocalStrategy } from "./auth/strategies";
 import { decryptJson, encryptJson } from "./crypto/aes";
 import { fromBase64Url, randomId, toBase64Url } from "./crypto/encoding";
 import { deriveAesKey, deriveHmacKey, emailIndexKey, importMasterKey } from "./crypto/keys";
-import { hashPassword } from "./crypto/password";
+import { hashPassword, verifyPassword } from "./crypto/password";
 import { blindIndex, signToken, verifyToken } from "./crypto/tokens";
 import type { Env } from "./env";
 import { emailSenderFor, googleOnlyResetEmail, passwordResetEmail } from "./email";
 import { AppError, badRequest, unwrap } from "./errors";
 import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
+import { checkDeletionConfirmation } from "./services/account-deletion";
 import { globalContributionCents } from "./services/global-stats-service";
 import { RESET_TTL_MS } from "./services/password-reset";
 import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, unblockUser, type SocialPort } from "./services/friend-flows";
@@ -370,6 +371,25 @@ router.on("PATCH", "/api/me", async (ctx) => {
   const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   return json(await unwrap(userObj(ctx.env, s.userId).updateProfile(body)));
+});
+
+/**
+ * Permanently deletes the account and everything tied to it (see services/account-deletion.ts).
+ * The login is freed and every session ends immediately; the rest is purged in the background.
+ */
+router.on("DELETE", "/api/me", async (ctx) => {
+  const s = await requireSession(ctx);
+  const user = userObj(ctx.env, s.userId);
+  const me = await unwrap(user.getMe());
+  const password = checkDeletionConfirmation(await readJson(ctx.request), me.username, me.hasPassword);
+  if (password !== null) {
+    const hash = await unwrap(user.getPasswordHash(ctx.now));
+    const ok = hash !== null && (await verifyPassword(password, hash));
+    await unwrap(user.recordLoginResult(ok, ctx.now));
+    if (!ok) throw new AppError(401, "That password is not right");
+  }
+  await unwrap(user.deleteAccount(s.userId, ctx.now));
+  return json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } });
 });
 
 router.on("GET", "/api/me/entries", async (ctx) => {

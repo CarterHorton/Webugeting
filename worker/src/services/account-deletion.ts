@@ -1,7 +1,20 @@
 import { addDays } from "../../../shared/time";
 import type { PrivateEntry } from "../../../shared/types";
-import { AppError } from "../errors";
+import { AppError, badRequest } from "../errors";
 import { globalContributionCents, RETAIN_DAYS } from "./global-stats-service";
+
+/**
+ * Deleting an account can't be undone, so the person must type their username exactly.
+ * Accounts with a password must also enter it (checked by the caller, with the login lockout).
+ */
+export function checkDeletionConfirmation(body: Record<string, unknown>, username: string, hasPassword: boolean): string | null {
+  const typed = String(body.confirm ?? "").trim().replace(/^@/, "").toLowerCase();
+  if (typed !== username) throw badRequest(`Type your username (${username}) to confirm`);
+  if (!hasPassword) return null;
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!password) throw badRequest("Enter your password to confirm");
+  return password;
+}
 
 /**
  * One unit of the background purge that runs after someone deletes their account.

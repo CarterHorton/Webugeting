@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { GlobalStats } from "../../../shared/types";
 import { api } from "../api";
 import { useAuth } from "../auth";
@@ -9,6 +9,7 @@ export function Home() {
   const { me } = useAuth();
   const [stats, setStats] = useState<GlobalStats | null>(null);
   const [failed, setFailed] = useState(false);
+  const [params] = useSearchParams();
 
   useEffect(() => {
     api<GlobalStats>("/global/top-categories").then(setStats, () => setFailed(true));
@@ -16,6 +17,7 @@ export function Home() {
 
   return (
     <>
+      {params.get("deleted") === "1" && <p role="status" className="card">Your account has been deleted.</p>}
       <section className="hero">
         <h1>Out-hustle your friends.</h1>
         <p>

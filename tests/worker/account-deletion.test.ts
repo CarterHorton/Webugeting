@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../worker/src/errors";
-import { planDeletion, runDeletionSteps, type DeletionPorts, type DeletionStep } from "../../worker/src/services/account-deletion";
+import { checkDeletionConfirmation, planDeletion, runDeletionSteps, type DeletionPorts, type DeletionStep } from "../../worker/src/services/account-deletion";
 import { UserService } from "../../worker/src/services/user-service";
 import { makeStore } from "./helpers";
 
@@ -124,5 +124,14 @@ describe("UserService deletion helpers", () => {
     const { raw, store } = await makeStore();
     await new UserService(store).forgetUser("u2");
     expect(raw.data.size).toBe(0);
+  });
+});
+
+describe("checkDeletionConfirmation", () => {
+  it("requires the exact username, and the password when the account has one", () => {
+    expect(() => checkDeletionConfirmation({ confirm: "bob" }, "alice", false)).toThrow(/Type your username/);
+    expect(checkDeletionConfirmation({ confirm: " @Alice " }, "alice", false)).toBeNull();
+    expect(() => checkDeletionConfirmation({ confirm: "alice" }, "alice", true)).toThrow(/password/);
+    expect(checkDeletionConfirmation({ confirm: "alice", password: "pw" }, "alice", true)).toBe("pw");
   });
 });

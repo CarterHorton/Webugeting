@@ -9,6 +9,11 @@ import { liveWeekStandings, localToday, percentOf } from "../../web/src/lib/stat
 import { hideBlocked, relationTo } from "../../web/src/lib/social";
 import { safeNext } from "../../web/src/pages/Login";
 import { readResetLink } from "../../web/src/pages/ResetPassword";
+import { MemoryRouter } from "react-router-dom";
+import { vi } from "vitest";
+import type { Me } from "../../shared/types";
+import { AuthProvider } from "../../web/src/auth";
+import { DeleteAccount } from "../../web/src/pages/Settings";
 
 afterEach(cleanup);
 
@@ -128,5 +133,36 @@ describe("readResetLink", () => {
     expect(readResetLink("#u=abc123&t=tok-en_1")).toEqual({ userId: "abc123", token: "tok-en_1" });
     expect(readResetLink("#u=abc123")).toBeNull();
     expect(readResetLink("")).toBeNull();
+  });
+});
+
+describe("DeleteAccount", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function renderFor(over: Partial<Me>) {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Please sign in" }), { status: 401 })));
+    const me = { username: "alice", hasPassword: true, ...over } as Me;
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <DeleteAccount me={me} />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /delete my account/i }));
+    return screen.getByRole("button", { name: /permanently delete/i });
+  }
+
+  it("stays disabled until the username is typed, and asks for the password", () => {
+    const submit = renderFor({});
+    expect(screen.getByLabelText("Password")).toBeTruthy();
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/to confirm/i), { target: { value: "@Alice" } });
+    expect((submit as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("doesn't ask Google-only accounts for a password", () => {
+    renderFor({ hasPassword: false });
+    expect(screen.queryByLabelText("Password")).toBeNull();
   });
 });

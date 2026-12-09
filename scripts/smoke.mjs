@@ -221,6 +221,49 @@ r = await anon("/global/top-categories");
 check("global top categories published", r.data?.updatedAt && r.data.top.length > 0, JSON.stringify(r.data));
 check("private-only entries stay out of global stats", !r.data?.top?.some((c) => c.categoryId === "tutoring"), JSON.stringify(r.data));
 
+// ----- account deletion -----
+const d = client();
+const d2 = client();
+r = await d("/auth/register", { body: { username: `dave${s}`, email: `dave${s}@example.com`, password: pw } });
+check("register dave", r.status === 201);
+await d2("/auth/login", { body: { identifier: `dave${s}`, password: pw } });
+await d(`/invites/${code}/join`, { body: {} });
+await d("/me/entries", { body: { amountCents: 777, categoryId: "delivery", date: today, note: "dave's money", groupIds: [gid] } });
+await d(`/groups/${gid}/messages`, { body: { text: "dave was here" } });
+r = await d("/groups", { body: { name: "Dave Solo", startDate: today, duration: { amount: 2, unit: "weeks" } } });
+const soloCode = (await d(`/groups/${r.data?.id}`)).data?.inviteCode;
+await a("/friends/requests", { body: { username: `dave${s}` } });
+await d(`/friends/requests/${aliceId}/accept`, { body: {} });
+r = await d(`/dms/alice${s}/messages`, { body: { text: "dave dm" } });
+check("dave is set up (friend, DM, group)", r.status === 201 && !!soloCode, JSON.stringify(r.data));
+
+r = await d("/me", { method: "DELETE", body: { confirm: "someone-else", password: pw } });
+check("delete needs the username typed", r.status === 400);
+r = await d("/me", { method: "DELETE", body: { confirm: `dave${s}`, password: "wrong" } });
+check("delete needs the right password", r.status === 401);
+r = await d("/me", { method: "DELETE", body: { confirm: `dave${s}`, password: pw } });
+check("delete account", r.status === 200, JSON.stringify(r.data));
+r = await d2("/me");
+check("deleting signs out other sessions", r.status === 401);
+r = await anon("/auth/login", { body: { identifier: `dave${s}`, password: pw } });
+check("deleted account can't sign in", r.status === 401);
+
+// The rest is purged in the background; give the alarm a moment.
+let purged = false;
+for (let i = 0; i < 20 && !purged; i++) {
+  const [entries, msgs, social, dms] = await Promise.all([a(`/groups/${gid}/entries`), a(`/groups/${gid}/messages`), a("/me/social"), a("/dms")]);
+  const blob = JSON.stringify([entries.data, msgs.data, social.data, dms.data]);
+  purged = entries.status === 200 && !blob.includes(`dave${s}`) && !blob.includes("dave was here") && !blob.includes("777");
+  if (!purged) await new Promise((res) => setTimeout(res, 500));
+}
+check("deleted user's entries, chat, friendship and DMs are gone", purged);
+r = await anon(`/invites/${soloCode}`);
+check("their solo group is deleted with its invite", !!soloCode && r.status === 404, String(r.status));
+r = await anon(`/auth/username-available?username=dave${s}`);
+check("username is free again", r.data?.available === true);
+r = await anon("/auth/register", { body: { username: `dave${s}`, email: `dave${s}@example.com`, password: pw } });
+check("email and username can be reused", r.status === 201, JSON.stringify(r.data));
+
 // ----- password reset (the link itself is covered by unit tests; email is logged locally) -----
 r = await anon("/auth/forgot-password", { body: { email: `carol${s}@example.com` } });
 const known = r;
