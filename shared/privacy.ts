@@ -15,6 +15,8 @@ export interface PrivacySettings {
   showGroups: boolean;
   /** Recent entry notes ("how I made it" posts), without amounts unless showTotalEarnings. */
   showRecentNotes: boolean;
+  /** Skills from onboarding (see shared/onboarding.ts). */
+  showSkills: boolean;
 }
 
 export const DEFAULT_PRIVACY: PrivacySettings = {
@@ -24,6 +26,7 @@ export const DEFAULT_PRIVACY: PrivacySettings = {
   showCategoryBreakdown: false,
   showGroups: false,
   showRecentNotes: false,
+  showSkills: false,
 };
 
 export function sanitizePrivacy(input: unknown): PrivacySettings {

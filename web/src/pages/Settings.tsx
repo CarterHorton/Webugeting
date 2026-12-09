@@ -13,6 +13,7 @@ const PRIVACY_LABELS: Record<keyof PrivacySettings, string> = {
   showCategoryBreakdown: "Earnings-by-category chart",
   showGroups: "Which challenges I'm in",
   showRecentNotes: "My recent \"how I made it\" notes (only notes I chose to share)",
+  showSkills: "My skills",
 };
 
 export function Settings() {
