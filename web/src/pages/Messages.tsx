@@ -31,6 +31,7 @@ export function Messages() {
         {inbox && inbox.length === 0 && newChats.length === 0 && (
           <p className="muted">Direct messages are for friends. <Link to="/friends">Add a friend</Link> to start one.</p>
         )}
+        <p className="muted small">Messages are private between you and your friend. Moderators can review a conversation when it's reported or to enforce the rules, and every review is logged.</p>
         <ul className="list">
           {inbox?.map((c) => (
             <li key={c.userId} className="row spread">

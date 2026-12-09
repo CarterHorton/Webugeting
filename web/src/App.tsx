@@ -15,6 +15,7 @@ import { Profile } from "./pages/Profile";
 import { Register } from "./pages/Register";
 import { ResetPassword } from "./pages/ResetPassword";
 import { Settings } from "./pages/Settings";
+import { Admin } from "./pages/Admin";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
@@ -41,6 +42,7 @@ export function App() {
               <NavLink to="/messages">Messages</NavLink>
               <NavLink to={`/u/${me.username}`}>@{me.username}</NavLink>
               <NavLink to="/settings">Settings</NavLink>
+              {me.role !== "user" && <NavLink to="/admin">Admin</NavLink>}
               <button
                 className="link"
                 onClick={async () => {
@@ -78,6 +80,7 @@ export function App() {
           <Route path="/messages" element={<RequireAuth><Messages /></RequireAuth>} />
           <Route path="/messages/:username" element={<RequireAuth><Messages /></RequireAuth>} />
           <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
+          <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
           <Route path="*" element={<p>Page not found. <Link to="/">Go home</Link></p>} />
         </Routes>
       </main>

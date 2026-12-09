@@ -260,3 +260,55 @@ describe("log out of all devices", () => {
     expect(calls).toContain("POST /api/auth/logout-everywhere");
   });
 });
+
+describe("Admin dashboard", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const base: Me = { userId: "s1", username: "mod", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "moderator" };
+  const target = {
+    user: { userId: "u2", username: "frank", email: null, role: "user", suspended: null, joinedAt: 0, hasPassword: true, hasGoogle: false, groupCount: 1, friendCount: 1, conversations: [{ userId: "u3", username: "grace", lastAt: 0 }] },
+    can: { suspend: true, delete: false, reviewDms: true, grant: [] },
+  };
+
+  function renderAt(path: string, me: Me) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+        if (url === "/api/me") return reply(me);
+        if (url.startsWith("/api/admin/users?")) return reply([{ userId: "u2", username: "frank", role: "user" }]);
+        if (url === "/api/admin/users/u2") return reply(target);
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("regular users get no Admin link, only the one-time owner setup", async () => {
+    renderAt("/admin", { ...base, role: "user" });
+    expect(await screen.findByRole("button", { name: "Become owner" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
+  });
+
+  it("moderators see only what they may do, and must give a reason to read messages", async () => {
+    renderAt("/admin?tab=users&user=u2", base);
+    expect(await screen.findByRole("link", { name: "Admin" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /@frank/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Suspend…" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete account…" })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull(); // no roles to grant
+    expect(screen.queryByRole("tab", { name: "Audit log" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review…" }));
+    const open = screen.getByRole("button", { name: "Open conversation" }) as HTMLButtonElement;
+    expect(open.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/why are you reviewing/i), { target: { value: "Reported for harassment" } });
+    expect(open.disabled).toBe(false);
+  });
+});
