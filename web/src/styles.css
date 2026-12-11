@@ -9,8 +9,8 @@
 :root {
   --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", Consolas, monospace;
-  --radius: 14px;
-  --radius-sm: 10px;
+  --radius: 6px;
+  --radius-sm: 4px;
   --pad: 1.5rem;
   --gap: 1rem;
   --control: 44px;
@@ -47,6 +47,8 @@
   --text-faint: #8A96A0;
   --on-primary: #F4F6F7;
   --glow: var(--glow-dark);
+  /* Dark only: the kit's dot grid behind everything. */
+  --dot-grid: radial-gradient(circle, #1A2026 1px, transparent 1.2px);
   --tint: var(--tint-dark);
   --tint-text: var(--tint-text-dark);
   --danger: #FF8A80;
@@ -56,6 +58,7 @@
 /* Light: the same system on Paper. */
 :root[data-theme="light"] {
   color-scheme: light;
+  --dot-grid: none;
   --surface-0: #F4F6F7;
   --surface-1: #FFFFFF;
   --surface-2: #EEF1F3;
@@ -76,6 +79,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]), :root[data-theme="system"] {
     color-scheme: light;
+    --dot-grid: none;
     --surface-0: #F4F6F7;
     --surface-1: #FFFFFF;
     --surface-2: #EEF1F3;
@@ -112,7 +116,7 @@
 .mono, .num, .stat-value, .bar-value, kbd, code { font-family: var(--font-mono); }
 
 * { box-sizing: border-box; }
-body { margin: 0; }
+body { margin: 0; background-image: var(--dot-grid); background-size: 24px 24px; }
 main { max-width: 1120px; margin: 0 auto; padding: var(--pad) 1rem 4rem; }
 h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 0.5rem; }
 h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 0.75rem; }
@@ -266,7 +270,7 @@ ul.plain { list-style: none; padding: 0; margin: 0.5rem 0; display: flex; flex-d
 /* Filter chips (kit 03) */
 .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 button.chip {
-  min-height: 36px; padding: 0 0.9rem; border-radius: 999px; font-size: 0.9rem; font-weight: 500;
+  min-height: 36px; padding: 0 0.9rem; border-radius: 4px; font-size: 0.9rem; font-weight: 500;
   background: transparent; color: var(--text-secondary) !important; border: 1px solid var(--border-strong);
 }
 button.chip.on { background: var(--text-primary); color: var(--surface-0) !important; border-color: var(--text-primary); font-weight: 600; }
@@ -276,7 +280,7 @@ button.chip:disabled { opacity: 0.4; }
 .segmented { display: flex; background: var(--surface-0); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px; gap: 4px; }
 .segment {
   flex: 1; display: flex !important; flex-direction: row !important; align-items: center; justify-content: center; text-align: center;
-  min-height: calc(var(--control) - 6px); border-radius: 7px; font-family: var(--font-mono); font-size: 0.82rem; font-weight: 500;
+  min-height: calc(var(--control) - 6px); border-radius: 3px; font-family: var(--font-mono); font-size: 0.82rem; font-weight: 500;
   color: var(--text-secondary); cursor: pointer; padding: 0 0.4rem;
 }
 .segment.on { background: var(--primary); color: var(--on-primary); }
@@ -324,7 +328,7 @@ button.chip:disabled { opacity: 0.4; }
 .onboarding { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--gap); }
 .ob-head { display: flex; justify-content: space-between; align-items: center; }
 .ob-progress { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 0; margin: 0; }
-.ob-progress li { height: 6px; border-radius: 3px; background: var(--track); }
+.ob-progress li { height: 4px; border-radius: 1px; background: var(--track); }
 .ob-progress li.done { background: var(--primary); }
 .ob-progress li.current { background: var(--glow); }
 .ob-card { display: flex; flex-direction: column; gap: 1.1rem; margin: 0; }
@@ -352,3 +356,4 @@ button.chip:disabled { opacity: 0.4; }
 .personalize p { margin: 0; }
 .personalize .button { background: var(--primary); }
 .stat.goal { flex-direction: row; }
+
