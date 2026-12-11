@@ -277,6 +277,40 @@ check("…and this one", (await e2("/me")).status === 401);
 r = await client()("/auth/login", { body: { identifier: `erin${s}`, password: pw } });
 check("signing in again still works", r.status === 200);
 
+// ----- onboarding -----
+const o = client();
+await o("/auth/register", { body: { username: `olive${s}`, email: `olive${s}@example.com`, password: pw } });
+r = await o("/me");
+check("new accounts start onboarding", r.data?.onboarding?.status === "new" && r.data.onboarding.nextStep === "motivation" && r.data.appearance?.theme === "system", JSON.stringify(r.data?.onboarding));
+r = await o("/me/onboarding/motivation", { method: "PUT", body: { motivation: "test-idea" } });
+check("save a step", r.status === 200 && r.data.nextStep === "skills" && r.data.status === "in-progress", JSON.stringify(r.data));
+r = await o("/me/onboarding/skills", { method: "PUT", body: { skills: ["baking", "not-a-skill"] } });
+check("invalid answers rejected", r.status === 400);
+r = await o("/me/onboarding/skills", { method: "PUT", body: { skills: ["baking", "marketing"], customSkills: ["Cake decorating"] } });
+check("skills saved", r.status === 200 && r.data.profile.customSkills[0] === "Cake decorating");
+r = await o("/me/onboarding/interests", { method: "PUT", body: { interests: ["food"], hoursPerWeek: "5-10", weeklyGoalCents: 20000 } });
+check("suggestions follow the answers", r.status === 200 && r.data.suggestions[0]?.categoryId === "food", JSON.stringify(r.data?.suggestions));
+r = await o("/me/onboarding/flying/skip", { body: {} });
+check("unknown step 404", r.status === 404);
+r = await o("/me/onboarding/appearance", { method: "PUT", body: { theme: "dark", accent: "teal", density: "compact", reduceMotion: false }, origin: "https://evil.example" });
+check("cross-site onboarding write blocked", r.status === 403);
+r = await o("/me/onboarding/appearance", { method: "PUT", body: { theme: "dark", accent: "teal", density: "compact", reduceMotion: false } });
+check("appearance saved to the account", r.status === 200 && (await o("/me")).data?.appearance?.accent === "teal");
+r = await o("/me/onboarding/privacy", { method: "PUT", body: { preset: "show-hustle" } });
+check("privacy preset saved", r.status === 200 && r.data.privacy.showSkills === true);
+r = await anon(`/users/olive${s}`);
+check("privacy preset applies to the public profile", r.data?.skills?.includes("Cake decorating") && r.data.totalCents === undefined, JSON.stringify(r.data));
+r = await o("/me/onboarding/finish", { body: {} });
+check("finish onboarding", r.status === 200 && r.data.status === "done" && r.data.progress.skipped.includes("suggestions"));
+
+// ----- names that impersonate staff -----
+r = await anon("/auth/register", { body: { username: `adm1n${s}`, email: `adm1n${s}@example.com`, password: pw } });
+check("usernames that look like staff are refused", r.status === 400 && /staff/.test(r.data?.error ?? ""), JSON.stringify(r.data));
+r = await anon(`/auth/username-available?username=support_${s}`);
+check("availability check refuses staff lookalikes too", r.data?.available === false);
+r = await o("/me", { method: "PATCH", body: { displayName: "WeBudgeting Support" } });
+check("display names that look like staff are refused", r.status === 400, JSON.stringify(r.data));
+
 // ----- admin dashboard -----
 const owner = client(await ensureOwner(BASE, ORIGIN));
 const f = client();
@@ -307,6 +341,17 @@ r = await gr(`/admin/users/${frankId}/dms/${graceId}`, { body: { reason: "Report
 check("moderator reads the reported conversation", r.status === 200 && r.data.messages.some((m) => m.id === badMsgId), JSON.stringify(r.data));
 r = await gr(`/admin/users/${frankId}/dms/${graceId}/messages/${badMsgId}`, { method: "DELETE", body: { reason: "Harassment, removed per report" } });
 check("moderator removes the abusive message", r.status === 200);
+{
+  // A moderator outranks frank but not the owner, so frank's conversation with the owner stays closed.
+  const ownerUser = (await owner("/me")).data;
+  await owner("/friends/requests", { body: { username: `frank${s}` } });
+  await f(`/friends/requests/${ownerUser.userId}/accept`, { body: {} });
+  const sent = await owner(`/dms/frank${s}/messages`, { body: { text: "hi frank, owner here" } });
+  r = await gr(`/admin/users/${frankId}/dms/${ownerUser.userId}`, { body: { reason: "Checking frank's other conversations" } });
+  check("moderators can't read a conversation with someone who outranks them", r.status === 403, `${r.status} ${JSON.stringify(r.data)?.slice(0, 120)}`);
+  r = await gr(`/admin/users/${frankId}/dms/${ownerUser.userId}/messages/${sent.data?.id}`, { method: "DELETE", body: { reason: "Trying to remove the owner's message" } });
+  check("moderators can't remove messages from someone who outranks them", r.status === 403, `${r.status}`);
+}
 r = await f(`/dms/grace${s}/messages`);
 check("removed message is gone for both people", r.status === 200 && !r.data.some((m) => m.id === badMsgId) && r.data.length === 1);
 r = await gr(`/admin/users/${frankId}/suspend`, { body: { reason: "Harassment after a warning" } });
@@ -314,7 +359,14 @@ check("moderator suspends frank", r.status === 200);
 check("suspension ends frank's session", (await f("/me")).status === 401);
 r = await client()("/auth/login", { body: { identifier: `frank${s}`, password: pw } });
 check("suspended account can't sign in", r.status === 403 && /suspended/.test(r.data?.error ?? ""), JSON.stringify(r.data));
-const ownerId = (await owner("/me")).data?.userId;
+const ownerMe = (await owner("/me")).data;
+const ownerId = ownerMe?.userId;
+r = await gr(`/users/${ownerMe?.username}`);
+check("the owner's profile can't be looked up", r.status === 404 && r.data?.error === "User not found", JSON.stringify(r.data));
+r = await gr("/friends/requests", { body: { username: ownerMe?.username } });
+check("nobody can send the owner a friend request by username", r.status === 404);
+r = await owner(`/users/${ownerMe?.username}`);
+check("the owner still sees their own profile", r.status === 200);
 r = await gr(`/admin/users/${ownerId}/suspend`, { body: { reason: "Trying to suspend the owner" } });
 check("staff can't act on higher ranks", r.status === 403);
 r = await gr("/admin/audit");
@@ -329,6 +381,52 @@ check("every action is in the audit log", ["set-role", "review-dms", "remove-dm"
 await owner(`/admin/users/${graceId}/role`, { body: { role: "user" } });
 r = await gr("/admin/users");
 check("removing the role removes access", r.status === 404);
+
+// ----- reporting chat messages -----
+{
+  const h = client();
+  const iv = client();
+  await h("/auth/register", { body: { username: `henry${s}`, email: `henry${s}@example.com`, password: pw } });
+  await iv("/auth/register", { body: { username: `ivy${s}`, email: `ivy${s}@example.com`, password: pw } });
+  const henryId = (await h("/me")).data?.userId;
+  await h("/friends/requests", { body: { username: `ivy${s}` } });
+  await iv(`/friends/requests/${henryId}/accept`, { body: {} });
+  const payload = `<img src=x onerror=alert(1)> Verify your account at https://webudgeting-login.example/x`;
+  const bad = await h(`/dms/ivy${s}/messages`, { body: { text: payload } });
+  const mine = await iv(`/dms/henry${s}/messages`, { body: { text: "who is this?" } });
+
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "phishing", details: "<script>alert(2)</script> asked me to log in" } });
+  check("report a phishing DM", r.status === 201, JSON.stringify(r.data));
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "phishing" } });
+  check("the same message can only be reported once per person", r.status === 409);
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: mine.data?.id, reason: "spam" } });
+  check("you can't report your own message", r.status === 400);
+  r = await a("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "spam" } });
+  check("people outside the conversation can't report from it", r.status === 404);
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "made-up" } });
+  check("reports need a real reason", r.status === 400);
+  r = await iv("/reports", { body: { kind: "dm", peer: `henry${s}`, messageId: bad.data?.id, reason: "phishing" }, origin: "https://evil.example" });
+  check("cross-site reports are blocked", r.status === 403);
+  const groupMsg = (await b(`/groups/${gid}/messages`)).data?.find((m) => m.text === "Let's go team!");
+  r = await b("/reports", { body: { kind: "group", groupId: gid, messageId: groupMsg?.id, reason: "spam" } });
+  check("report a group chat message", r.status === 201);
+  r = await c("/reports", { body: { kind: "group", groupId: gid, messageId: groupMsg?.id, reason: "spam" } });
+  check("non-members can't report a group's messages", r.status === 404 || r.status === 403);
+
+  r = await iv("/admin/reports");
+  check("regular users can't see reports", r.status === 404);
+  r = await owner("/admin/reports");
+  const rep = r.data?.find((x) => x.message?.id === bad.data?.id);
+  check("staff see the report with the exact message, as plain text", rep?.message.text === payload && rep.details === "<script>alert(2)</script> asked me to log in" && rep.reporter.username === `ivy${s}` && rep.canClose === true, JSON.stringify(rep));
+  r = await owner(`/admin/reports/${rep?.id}/close`, { body: { status: "resolved", note: "short" } });
+  check("closing a report needs a real note", r.status === 400);
+  r = await owner(`/admin/reports/${rep?.id}/close`, { body: { status: "resolved", note: "Warned henry about phishing" } });
+  check("staff close a report", r.status === 200);
+  r = await owner("/admin/reports?status=closed");
+  check("closed reports move to the closed list", r.data?.some((x) => x.id === rep?.id && x.status === "resolved" && x.resolution?.note === "Warned henry about phishing"));
+  r = await owner("/admin/audit");
+  check("closing a report is audited", r.data?.some((e) => e.action === "close-report" && e.targetUsername === `henry${s}`));
+}
 
 // ----- password reset (the link itself is covered by unit tests; email is logged locally) -----
 r = await anon("/auth/forgot-password", { body: { email: `carol${s}@example.com` } });

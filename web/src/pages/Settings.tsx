@@ -1,3 +1,4 @@
+import { PRIVACY_LABELS } from "../lib/privacyLabels";
 import { startTransition, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { DEFAULT_PRIVACY, type PrivacySettings } from "../../../shared/privacy";
@@ -6,14 +7,6 @@ import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 
-const PRIVACY_LABELS: Record<keyof PrivacySettings, string> = {
-  showDisplayName: "Display name",
-  showBio: "Bio",
-  showTotalEarnings: "Total earnings (and amounts on notes)",
-  showCategoryBreakdown: "Earnings-by-category chart",
-  showGroups: "Which challenges I'm in",
-  showRecentNotes: "My recent \"how I made it\" notes (only notes I chose to share)",
-};
 
 export function Settings() {
   const { me, setMe } = useAuth();
@@ -64,6 +57,10 @@ export function Settings() {
         {status && <p role="status">{status}</p>}
         <button type="submit">Save</button>
       </form>
+      <h2>Personalize</h2>
+      <p>
+        <Link to="/welcome">Edit your skills, interests, weekly goal, look and privacy preset</Link>
+      </p>
       <h2>Sign-in methods</h2>
       <p>Password: {me.hasPassword ? "set" : "not set (Google only)"}</p>
       <p>

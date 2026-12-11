@@ -25,6 +25,14 @@ export function isRole(v: unknown): v is Role {
   return typeof v === "string" && (ROLES as readonly string[]).includes(v);
 }
 
+/**
+ * Whether other people can find this account by username (profile page, friend requests).
+ * The owner can't be looked up, so nobody can target them; they can still reach out first.
+ */
+export function isDiscoverable(role: Role): boolean {
+  return role !== "owner";
+}
+
 export function isStaff(role: Role): boolean {
   return RANK[role] >= RANK.moderator;
 }
@@ -33,6 +41,15 @@ export function isStaff(role: Role): boolean {
 export function canAct(actor: Role, action: StaffAction, target: Role, self: boolean): boolean {
   if (self) return action === "view" || action === "view-email" ? RANK[actor] >= RANK[MIN_ROLE[action]] : false;
   return RANK[actor] >= RANK[MIN_ROLE[action]] && RANK[target] < RANK[actor];
+}
+
+/**
+ * A direct-message conversation has two people in it, so staff must outrank both to read it
+ * or remove messages from it. Otherwise a moderator could open a user's chat with the owner.
+ * Staff may review a conversation they're in themselves (QUESTIONS.md A19).
+ */
+export function canReviewConversation(actor: Role, target: Role, peer: Role, peerIsSelf: boolean): boolean {
+  return canAct(actor, "review-dms", target, false) && (peerIsSelf || canAct(actor, "review-dms", peer, false));
 }
 
 /** Owners set anyone (but the owner) to user/moderator/admin; admins move people between user and moderator. */

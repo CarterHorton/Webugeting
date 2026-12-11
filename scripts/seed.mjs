@@ -77,20 +77,50 @@ if (fresh) {
   await jordan.c("/dms/maya/messages", { text: "Posted in a neighborhood group, they reached out!" });
 }
 
+// Onboarding answers, so these accounts feel lived-in. priya is left alone (she gets the personalize card).
+// Safe to repeat: saving the same answers again changes nothing.
+const ONBOARDING = {
+  maya: { motivation: "extra-money", skills: ["driving", "customer-service"], interests: ["delivery", "food"], hoursPerWeek: "5-10", weeklyGoalCents: 15000, accent: "orange", preset: "show-hustle" },
+  jordan: { motivation: "test-idea", skills: ["design", "writing", "marketing"], interests: ["freelance", "content"], hoursPerWeek: "10+", weeklyGoalCents: 40000, accent: "purple", preset: "open-book" },
+  sam: { motivation: "compete", skills: ["pets", "gardening"], interests: ["pet-care", "yard-work"], hoursPerWeek: "2-5", weeklyGoalCents: null, accent: "green", preset: "private" },
+};
+for (const [name, a] of Object.entries(ONBOARDING)) {
+  const c = people[name].c;
+  if ((await c("/me")).data?.onboarding?.status === "done") continue;
+  await c("/me/onboarding/motivation", { motivation: a.motivation }, "PUT");
+  await c("/me/onboarding/skills", { skills: a.skills, customSkills: [] }, "PUT");
+  await c("/me/onboarding/interests", { interests: a.interests, hoursPerWeek: a.hoursPerWeek, weeklyGoalCents: a.weeklyGoalCents }, "PUT");
+  await c("/me/onboarding/suggestions", {}, "PUT");
+  await c("/me/onboarding/appearance", { theme: "system", accent: a.accent, density: "comfortable", reduceMotion: false }, "PUT");
+  await c("/me/onboarding/privacy", { preset: a.preset }, "PUT");
+  await c("/me/onboarding/finish", {});
+}
+
+// A brand-new account with no data, for trying the welcome flow from the start.
+// Kept out of USERS so adding it to an existing database doesn't re-create the demo group.
+const NEWCOMER = "riley";
+{
+  const c = client();
+  const r = await c("/auth/register", { username: NEWCOMER, email: `${NEWCOMER}@example.test`, password: DEMO_PASSWORD, emailOptIn: false });
+  if (r.status !== 201 && r.status !== 409) console.error(`Couldn't create ${NEWCOMER} (${r.status}): ${JSON.stringify(r.data)}`);
+}
+
 let ownerNote;
 try {
-  await ensureOwner(BASE, ORIGIN);
-  ownerNote = `Sign in as "${OWNER_USERNAME}" (same password) for the Admin dashboard: you're the app's owner.`;
+  const ownerCookie = await ensureOwner(BASE, ORIGIN);
+  const ownerName = (await (await fetch(`${BASE}/api/me`, { headers: { Cookie: ownerCookie } })).json()).username ?? OWNER_USERNAME;
+  ownerNote = `Sign in as "${ownerName}" (same password) for the Admin dashboard: you're the app's owner.`;
 } catch (e) {
   ownerNote = `No admin account: ${e instanceof Error ? e.message : e}`;
 }
 
 console.log(`${fresh ? "Demo data created." : "Demo data was already there."}
 
-Open http://localhost:5173 and sign in as any of: ${USERS.join(", ")}
+Open http://localhost:5173 and sign in as any of: ${USERS.join(", ")}, ${NEWCOMER}
 Password (local demo accounts only): ${DEMO_PASSWORD}
 ${ownerNote}
 
 maya owns the "December Side Hustle Sprint" challenge; everyone is in it.
+maya, jordan and sam have finished onboarding. Sign in as ${NEWCOMER} (a brand-new account) to go through it.
 Friends: maya–jordan, maya–sam, jordan–priya. maya and jordan have a DM going.
 Reset-password emails print in the dev terminal instead of being sent.`);
