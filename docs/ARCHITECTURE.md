@@ -14,7 +14,9 @@
                                                                     usernames,        profile, private   members, shared     anonymous
                                                                     email/google      entries, groups,   entries, weekly     category totals,
                                                                     indexes, invites, login lockout      snapshots, chat     daily top 5
-                                                                    active groups                        (WebSocket hub)
+                                                                    active groups     friends, blocks,   (WebSocket hub)
+                                                                                      DM inbox
+                                                                    + DirectChatDO (1 per pair of users): direct messages, live WebSocket push
 ```
 
 ## Tiers
@@ -32,9 +34,10 @@ Shared business rules (money, dates and weeks, rankings, validation, privacy fil
 | Object | Instances | Holds |
 |---|---|---|
 | `RegistryDO` | 1 (`"global"`) | username → userId, email blind index → userId, Google blind index → userId, invite code → groupId, list of groups the cron visits. Single-threaded, so uniqueness checks are atomic. |
-| `UserDO` | one per user | profile, encrypted email, password hash, privacy settings, login lockout state, the user's private copy of every entry, list of their groups |
+| `UserDO` | one per user | profile, encrypted email, password hash, privacy settings, login lockout state, the user's private copy of every entry, list of their groups, friends / requests / blocks / challenge invites (`SocialService`), DM inbox with unread counts |
 | `GroupDO` | one per challenge | metadata, members, custom categories, entries shared with the group, weekly snapshots and final results, chat messages, live chat WebSockets (Hibernation API) |
 | `GlobalStatsDO` | 1 | per-day, per-category totals (no user ids) and the published top 5 |
+| `DirectChatDO` | one per pair of users (name `dm:<lowId>:<highId>`) | the pair's direct messages and their open WebSockets (receive-only) |
 
 DO classes in `worker/src/durable.ts` are thin adapters. All logic is in `worker/src/services/*.ts`, which talk to an `EncryptedStore` wrapper. Tests swap in an in-memory store (`tests/worker/helpers.ts`).
 
@@ -42,6 +45,11 @@ DO classes in `worker/src/durable.ts` are thin adapters. All logic is in `worker
 
 - **Log earnings:** browser → `POST /api/me/entries` → Worker validates → each selected `GroupDO.addEntry` (checks membership, dates, categories) → `UserDO.addEntry` (private copy, with the groups that accepted it) → `GlobalStatsDO.record` (only if shared with a group).
 - **Weekly leaderboard:** cron `0 9 * * *` → for each active group `GroupDO.tick(now)` publishes every week whose Sunday 09:00 UTC has passed (idempotent, catches up after missed runs) and archives ended groups → opted-in members get an email with the week's leader.
+- **Friends:** a friendship is stored on *both* users' `UserDO`s. The Worker runs the two-sided steps in `services/friend-flows.ts` (request → receive, accept → confirm, block → sever); each side checks its own state, so only your own object decides who you've blocked. A request to someone who blocked you is dropped silently.
+- **Admin dashboard:** `/api/admin/*` → `requireStaff` reads the caller's role from their `UserDO` → rules from `shared/roles.ts` → acts on the target's `UserDO` / `DirectChatDO` → appends to the audit log in `RegistryDO` (which also keeps a `staff:` index of roles and lists users by username).
+- **Account deletion:** `DELETE /api/me` → `UserDO.deleteAccount` frees the login in `RegistryDO`, erases its own storage and saves a purge plan → its alarm calls `GroupDO.purgeUser`, `DirectChatDO.wipe`, other users' `UserDO.forgetUser` and `GlobalStatsDO.record` in batches until the plan is empty.
+- **Direct messages:** `POST /api/dms/:username/messages` → Worker checks both `UserDO`s still list each other as friends → `DirectChatDO.send` stores and pushes it → both inboxes updated. Sockets only receive, so every send passes the friendship check.
+- **Friend invites:** `POST /api/groups/:id/invite-friend` → inviter must be a friend and a member (`GroupDO.checkFriendInvite`) → invite stored on the friend's `UserDO` → accepting calls `GroupDO.joinByFriendInvite` (inviter must still be a member).
 - **Chat:** browser opens `wss://…/api/groups/:id/chat` → Worker checks the session and Origin → forwards the upgrade to `GroupDO` → messages are validated, rate-limited, encrypted, stored and broadcast.
 
 ## Calendar rules

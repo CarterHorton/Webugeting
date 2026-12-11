@@ -15,15 +15,30 @@ PCI-DSS is out of scope: there are no card or bank connections. The app still st
 - Hashed in the **Worker** with PBKDF2-HMAC-SHA256, 100,000 iterations (the Workers maximum), 16-byte salt. The Durable Object only receives the hash.
 - Constant-time comparison. A dummy hash is computed for unknown users so response timing doesn't reveal which accounts exist. One generic error message for all failures.
 - 5 failed attempts lock the account for 15 minutes.
+- **Password reset:** single-use link, valid 30 minutes, newest link only. The user's DO stores just a SHA-256 hash of the token. The token sits in the URL `#fragment` (never sent to servers or in Referer) and the page strips it from the address bar. "Forgot password" replies the same for unknown emails and sends after responding, so neither content nor timing reveals accounts. At most 3 reset emails per account per hour. Every bad link (wrong, expired, used, unknown account) gets the same error. A reset clears any login lock and **signs out every other device** (see Sessions).
 
 ## Emails
 - Stored encrypted inside the user's Durable Object. Lookups use an HMAC-SHA256 **blind index**, so the registry never sees the address.
 - Never returned by the API (`/api/me` excludes it), and the email log fallback doesn't print addresses.
 
 ## Sessions and CSRF
-- Session cookie: HMAC-signed, `HttpOnly; Secure; SameSite=Lax`, 7-day expiry. Signed with `SESSION_SECRET`.
+- Session cookie: HMAC-signed, `HttpOnly; Secure; SameSite=Lax`, 7-day expiry. Signed with `SESSION_SECRET`. There are no refresh tokens; this one cookie is the whole session.
+- **Revocation:** each cookie carries the account's *session version*, and every signed-in request checks it against the user's Durable Object (and that the account still exists). A password reset, or **Settings → Log out of all devices** (`POST /api/auth/logout-everywhere`, which also signs out the device that pressed it), bumps the version, so every cookie issued before it is rejected at once, on every device; the device that did the reset gets a fresh cookie. The reset also closes the account's open chat and DM WebSockets with code 4001, which makes those browsers recheck and drop to the sign-in page immediately. Any other 401 on a signed-in page signs that screen out too.
 - Every state-changing request must carry `Origin == APP_ORIGIN`. WebSocket upgrades are Origin-checked too (prevents cross-site WebSocket hijacking).
 - `?next=` redirects only allow in-app paths.
+
+## Account deletion
+- `DELETE /api/me` requires the username typed out, plus the password for password accounts (wrong guesses count toward the lockout).
+- Synchronously: the username, email blind index and Google blind index are released from the registry, and the user's Durable Object storage is erased (`deleteAll`). Every signed-in request checks the account still exists, so all sessions die at once.
+- Then a purge plan stored (encrypted) in that same object runs from alarms in batches of 50: group entries, chat and leaderboard rows; DM conversations (both sides); everyone's friend, request, block and invite lists (a hidden "blocked by" index makes block lists findable); and the anonymous global totals. Steps are idempotent and retried every minute on failure. When the plan is done the object is empty.
+- Social and inbox writes refuse to store anything for an account that doesn't exist, so a request racing the deletion can't recreate data under the old id.
+
+## Staff and moderation
+- Roles (`shared/roles.ts`): user < moderator < admin < owner. The Worker checks the caller's role in their own Durable Object on every `/api/admin/*` request; non-staff get 404. Staff act only on lower-ranked accounts and never on themselves.
+- The owner is claimed once with the `ADMIN_BOOTSTRAP_TOKEN` secret (compared as SHA-256 digests in constant time), and only while no owner exists.
+- Reviewing a user's direct messages, removing a message, suspending, lifting a suspension and deleting all require a written reason, and every staff action is appended to an encrypted audit log in the registry Durable Object (admins and the owner can read it). Opening a conversation is logged every time.
+- Suspension revokes all sessions (session version bump), closes open WebSockets, and blocks issuing new sessions.
+- Known gap: no "Report" button yet, so review isn't limited to reported conversations (QUESTIONS.md A13). The audit log outlives account deletion (A14).
 
 ## Google OAuth
 - The OAuth handshake uses the **Arctic** library (`GoogleStrategy` in `worker/src/auth/strategies.ts`).
@@ -51,6 +66,7 @@ SSL/TLS → Edge Certificates → **Minimum TLS Version: TLS 1.3**, and enable *
 - Invite codes are 96-bit random and can be reset by the owner. Only the owner sees the code.
 - Public profiles pass through one filter (`shared/privacy.ts → toPublicProfile`). Everything defaults to hidden.
 - The API Worker has `workers_dev = false`, so it is reachable only through the Pages service binding.
+- Direct messages are encrypted at rest like everything else (per-conversation AES-256-GCM key) and can only be sent between people who are friends on both sides. Blocking ends the friendship, so it immediately stops new messages, friend requests and challenge invites. The blocked person isn't told.
 
 ## Known gaps (see QUESTIONS.md)
-No password reset or email verification yet (both need an email provider). No server-side session revocation. No account deletion or export. No chat moderation tools. Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
+No email verification at sign-up yet. No data export. No chat moderation or reporting tools (blocking is per user). Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.

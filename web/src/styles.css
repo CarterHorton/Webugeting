@@ -158,3 +158,21 @@ blockquote { margin: 0.3rem 0 0; padding: 0.4rem 0.75rem; border-left: 3px solid
 .chat-form { display: flex; gap: 0.5rem; padding: 0.75rem; border-top: 1px solid var(--border); }
 .chat-form input { flex: 1; }
 .chat > .error, .chat > .muted { padding: 0 0.75rem 0.75rem; margin: 0; }
+
+.dm-layout { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 1rem; align-items: start; }
+.dm-layout h1 { font-size: 1.3rem; }
+.dm-layout a[aria-current="page"] { font-weight: 700; }
+@media (max-width: 700px) { .dm-layout { grid-template-columns: 1fr; } }
+
+.danger-zone { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--danger); }
+button.danger:not(.link) { background: var(--danger); border-color: var(--danger); }
+
+/* ----- admin ----- */
+.admin-layout { display: grid; grid-template-columns: minmax(220px, 1fr) 2.5fr; gap: 1rem; align-items: start; }
+@media (max-width: 760px) { .admin-layout { grid-template-columns: 1fr; } }
+ul.plain { list-style: none; padding: 0; margin: 0.5rem 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.admin-list button.link.active { font-weight: 700; text-decoration: underline; }
+.notice.danger { border: 1px solid var(--danger); color: var(--danger); border-radius: 8px; padding: 0.5rem 0.75rem; }
+.reason-box { border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; }
+.review-messages li { padding: 0.35rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.audit li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }

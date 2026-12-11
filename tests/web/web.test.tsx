@@ -6,7 +6,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CategoryBars } from "../../web/src/components/CategoryBars";
 import { PasswordChecklist } from "../../web/src/components/PasswordChecklist";
 import { liveWeekStandings, localToday, percentOf } from "../../web/src/lib/stats";
+import { hideBlocked, relationTo } from "../../web/src/lib/social";
 import { safeNext } from "../../web/src/pages/Login";
+import { readResetLink } from "../../web/src/pages/ResetPassword";
+import { MemoryRouter } from "react-router-dom";
+import { vi } from "vitest";
+import type { Me } from "../../shared/types";
+import { AuthProvider } from "../../web/src/auth";
+import { DeleteAccount } from "../../web/src/pages/Settings";
+import { App } from "../../web/src/App";
+import { DEFAULT_PRIVACY } from "../../shared/privacy";
 
 afterEach(cleanup);
 
@@ -96,5 +105,210 @@ describe("EntryForm expenses", () => {
     fireEvent.change(screen.getByLabelText(/^Spent/), { target: { value: "15" } });
     const form = screen.getByRole("button", { name: "Log it" }).closest("form")!;
     expect(form.checkValidity()).toBe(true);
+  });
+});
+
+describe("relationTo", () => {
+  const p = (username: string) => ({ userId: `id-${username}`, username, at: 0 });
+  const social = { friends: [p("fran")], incoming: [p("ivy")], outgoing: [p("otto")], blocked: [p("bea"), p("fran")], groupInvites: [] };
+
+  it("names how someone relates to you, with blocks winning", () => {
+    expect(relationTo(social, "ivy")).toBe("incoming");
+    expect(relationTo(social, "otto")).toBe("outgoing");
+    expect(relationTo(social, "bea")).toBe("blocked");
+    expect(relationTo(social, "fran")).toBe("blocked");
+    expect(relationTo(social, "nobody")).toBe("none");
+    expect(relationTo(null, "ivy")).toBe("none");
+  });
+});
+
+describe("hideBlocked", () => {
+  it("drops blocked people's messages and counts them", () => {
+    const msgs = [{ userId: "a" }, { userId: "b" }, { userId: "a" }];
+    expect(hideBlocked(msgs, new Set(["a"]))).toEqual({ visible: [{ userId: "b" }], hidden: 2 });
+    expect(hideBlocked(msgs, new Set()).hidden).toBe(0);
+  });
+});
+
+describe("readResetLink", () => {
+  it("reads the user id and token from the link's fragment", () => {
+    expect(readResetLink("#u=abc123&t=tok-en_1")).toEqual({ userId: "abc123", token: "tok-en_1" });
+    expect(readResetLink("#u=abc123")).toBeNull();
+    expect(readResetLink("")).toBeNull();
+  });
+});
+
+describe("DeleteAccount", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function renderFor(over: Partial<Me>) {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Please sign in" }), { status: 401 })));
+    const me = { username: "alice", hasPassword: true, ...over } as Me;
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <DeleteAccount me={me} />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /delete my account/i }));
+    return screen.getByRole("button", { name: /permanently delete/i });
+  }
+
+  it("stays disabled until the username is typed, and asks for the password", () => {
+    const submit = renderFor({});
+    expect(screen.getByLabelText("Password")).toBeTruthy();
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/to confirm/i), { target: { value: "@Alice" } });
+    expect((submit as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("doesn't ask Google-only accounts for a password", () => {
+    renderFor({ hasPassword: false });
+    expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+});
+
+describe("deleting the account in the app", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lands on the home page with a notice, not the sign-in page", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user" };
+    let deleted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/me" && init?.method === "DELETE") return (deleted = true), reply({ ok: true });
+        if (url === "/api/me") return deleted ? reply({ error: "Please sign in" }, 401) : reply(me);
+        if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /delete my account/i }));
+    fireEvent.change(screen.getByLabelText(/to confirm/i), { target: { value: "alice" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByRole("button", { name: /permanently delete/i }));
+    expect(await screen.findByText("Your account has been deleted.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+  });
+});
+
+describe("a session ended elsewhere", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("signs this screen out as soon as any request gets a 401", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user" };
+    let revoked = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (revoked) return reply({ error: "Please sign in" }, 401);
+        if (url === "/api/me") return reply(me);
+        if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("heading", { name: "Settings" });
+    revoked = true; // e.g. the password was reset on another device
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+  });
+});
+
+describe("log out of all devices", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("ends every session and goes to the sign-in page", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user" };
+    const calls: string[] = [];
+    let out = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? "GET"} ${url}`);
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/auth/logout-everywhere") return (out = true), reply({ ok: true });
+        if (url === "/api/me") return out ? reply({ error: "Please sign in" }, 401) : reply(me);
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Log out of all devices" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(calls).toContain("POST /api/auth/logout-everywhere");
+  });
+});
+
+describe("Admin dashboard", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const base: Me = { userId: "s1", username: "mod", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "moderator" };
+  const target = {
+    user: { userId: "u2", username: "frank", email: null, role: "user", suspended: null, joinedAt: 0, hasPassword: true, hasGoogle: false, groupCount: 1, friendCount: 1, conversations: [{ userId: "u3", username: "grace", lastAt: 0 }] },
+    can: { suspend: true, delete: false, reviewDms: true, grant: [] },
+  };
+
+  function renderAt(path: string, me: Me) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+        if (url === "/api/me") return reply(me);
+        if (url.startsWith("/api/admin/users?")) return reply([{ userId: "u2", username: "frank", role: "user" }]);
+        if (url === "/api/admin/users/u2") return reply(target);
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("regular users get no Admin link, only the one-time owner setup", async () => {
+    renderAt("/admin", { ...base, role: "user" });
+    expect(await screen.findByRole("button", { name: "Become owner" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
+  });
+
+  it("moderators see only what they may do, and must give a reason to read messages", async () => {
+    renderAt("/admin?tab=users&user=u2", base);
+    expect(await screen.findByRole("link", { name: "Admin" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /@frank/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Suspend…" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete account…" })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull(); // no roles to grant
+    expect(screen.queryByRole("tab", { name: "Audit log" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review…" }));
+    const open = screen.getByRole("button", { name: "Open conversation" }) as HTMLButtonElement;
+    expect(open.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/why are you reviewing/i), { target: { value: "Reported for harassment" } });
+    expect(open.disabled).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { validateCustomCategory, type Category } from "../../../shared/categories";
-import { buildWeeklySnapshot, metricFor, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
+import { buildWeeklySnapshot, metricFor, removeFromSnapshot, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { addDays, isEntryDateLocked, latestPublishableWeek, toIsoDate, weekIdForDate } from "../../../shared/time";
 import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupStatus, GroupSummary } from "../../../shared/types";
 import { GROUP_MAX_MEMBERS, slidingWindow, validateChatText, validateEntryInput } from "../../../shared/validation";
@@ -146,6 +146,30 @@ export class GroupService {
     if (meta.inviteCode !== code) throw notFound("Invite link is invalid or has been replaced");
     if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
     if (members.some((m) => m.userId === user.userId)) return this.summary(now);
+    if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
+    members.push({ userId: user.userId, username: user.username, role: "member", joinedAt: now });
+    await this.store.put("members", members);
+    return this.summary(now);
+  }
+
+  /**
+   * May `inviterId` invite `targetId`? Checked before the invite is delivered.
+   * Returns what the invitee will see.
+   */
+  async checkFriendInvite(inviterId: string, targetId: string, now: number): Promise<{ groupId: string; groupName: string }> {
+    const { meta, members } = await this.requireMember(inviterId);
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    if (members.some((m) => m.userId === targetId)) throw conflict("They're already in this challenge");
+    if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
+    return { groupId: meta.id, groupName: meta.name };
+  }
+
+  /** Joins through a friend's invite instead of the link. The inviter must still be a member. */
+  async joinByFriendInvite(user: UserRef, inviterId: string, now: number): Promise<GroupSummary> {
+    const [meta, members] = await Promise.all([this.meta(), this.members()]);
+    if (members.some((m) => m.userId === user.userId)) return this.summary(now);
+    if (!members.some((m) => m.userId === inviterId)) throw badRequest("The friend who invited you has left this challenge");
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
     if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
     members.push({ userId: user.userId, username: user.username, role: "member", joinedAt: now });
     await this.store.put("members", members);
@@ -300,6 +324,52 @@ export class GroupService {
       memberIds: members.map((m) => m.userId),
       done: meta.archivedAt !== null && meta.lastPublishedWeek === lastWeek,
     };
+  }
+
+  // ----- account deletion -----
+
+  /**
+   * Removes every trace of `userId` from this group: membership, entries, chat messages,
+   * and their rows in published leaderboards (the rest are re-ranked). If they owned the
+   * group, the longest-standing member takes over. If nobody is left, the group's data is
+   * deleted entirely and `empty` is true so the caller can wipe the object and its invite.
+   * Safe to repeat.
+   */
+  async purgeUser(userId: string): Promise<{ empty: boolean; inviteCode: string | null }> {
+    const meta = await this.store.get<GroupMeta>("meta");
+    if (!meta) return { empty: true, inviteCode: null };
+    const members = (await this.members()).filter((m) => m.userId !== userId);
+
+    for (const [key, e] of await this.store.list<StoredGroupEntry>({ prefix: "entry:" })) {
+      if (e.userId === userId) await this.store.delete(key);
+    }
+    for (const [key, m] of await this.store.list<ChatMessage>({ prefix: "msg:" })) {
+      if (m.userId === userId) await this.store.delete(key);
+    }
+
+    if (members.length === 0) {
+      const all = await this.store.list<unknown>({});
+      for (const [key] of all) await this.store.delete(key);
+      return { empty: true, inviteCode: meta.inviteCode };
+    }
+
+    const remaining = await this.allEntries();
+    for (const [key, snap] of await this.store.list<WeeklySnapshot>({ prefix: "snap:" })) {
+      await this.store.put(key, removeFromSnapshot(snap, userId, remaining));
+    }
+    const final = await this.store.get<WeeklySnapshot>("final");
+    if (final) await this.store.put("final", removeFromSnapshot(final, userId, remaining));
+
+    if (meta.ownerId === userId) {
+      const heir = [...members].sort((a, b) => a.joinedAt - b.joinedAt)[0] as GroupMember;
+      meta.ownerId = heir.userId;
+      await this.store.put("meta", meta);
+    }
+    await this.store.put(
+      "members",
+      members.map((m) => ({ ...m, role: m.userId === meta.ownerId ? "owner" : "member" }) satisfies GroupMember),
+    );
+    return { empty: false, inviteCode: null };
   }
 
   // ----- chat -----

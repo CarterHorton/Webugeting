@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import { AppError } from "../../worker/src/errors";
+import { checkDeletionConfirmation, planDeletion, runDeletionSteps, type DeletionPorts, type DeletionStep } from "../../worker/src/services/account-deletion";
+import { UserService } from "../../worker/src/services/user-service";
+import { makeStore } from "./helpers";
+
+const entry = (id: string, over: Record<string, unknown> = {}) => ({
+  id,
+  amountCents: 1000,
+  categoryId: "delivery",
+  date: "2026-12-08",
+  note: "",
+  shareNote: true,
+  groupIds: ["g1"],
+  createdAt: 0,
+  ...over,
+});
+
+describe("planDeletion", () => {
+  it("covers global totals, every group, every conversation and every connected person", () => {
+    const steps = planDeletion({
+      entries: [
+        entry("e1"),
+        entry("e2", { amountCents: 500, expenseCents: 200 }), // same day+category: merged, profit only
+        entry("e3", { groupIds: [] }), // private: never counted globally
+        entry("e4", { date: "2026-09-01", groupIds: ["g-old"] }), // older than the retained window
+        entry("e5", { amountCents: 0, expenseCents: 50, categoryId: "tutoring" }), // a loss adds nothing
+      ],
+      groupIds: ["g1", "g2"],
+      connectedUserIds: ["u-friend", "u-blocker"],
+      conversationPeerIds: ["u-friend", "u-chat"],
+      today: "2026-12-09",
+    });
+    expect(steps).toEqual([
+      { kind: "global", categoryId: "delivery", date: "2026-12-08", cents: 1300 },
+      { kind: "group", groupId: "g1" },
+      { kind: "group", groupId: "g2" },
+      { kind: "group", groupId: "g-old" }, // left long ago but still has their entry
+      { kind: "dm", peerId: "u-friend" },
+      { kind: "dm", peerId: "u-chat" },
+      { kind: "person", userId: "u-friend" },
+      { kind: "person", userId: "u-blocker" },
+      { kind: "person", userId: "u-chat" },
+    ]);
+  });
+});
+
+describe("runDeletionSteps", () => {
+  const steps: DeletionStep[] = [
+    { kind: "group", groupId: "g1" },
+    { kind: "person", userId: "u2" },
+    { kind: "dm", peerId: "u2" },
+    { kind: "global", categoryId: "delivery", date: "2026-12-08", cents: 5 },
+  ];
+  const ports = (log: string[], fail: Partial<Record<string, unknown>> = {}): DeletionPorts => {
+    const run = async (name: string) => {
+      if (fail[name]) throw fail[name];
+      log.push(name);
+    };
+    return {
+      purgeGroup: (id) => run(`group:${id}`),
+      forgetPerson: (id) => run(`person:${id}`),
+      deleteConversation: (id) => run(`dm:${id}`),
+      subtractGlobal: (c, d, cents) => run(`global:${c}:${d}:${cents}`),
+    };
+  };
+
+  it("runs at most a batch and returns the rest", async () => {
+    const log: string[] = [];
+    const r = await runDeletionSteps(steps, ports(log), 2);
+    expect(log).toEqual(["group:g1", "person:u2"]);
+    expect(r.remaining).toEqual(steps.slice(2));
+    expect((await runDeletionSteps(r.remaining, ports(log), 50)).remaining).toEqual([]);
+    expect(log).toHaveLength(4);
+  });
+
+  it("treats 'already gone' as done", async () => {
+    const r = await runDeletionSteps(steps, ports([], { "person:u2": new AppError(404, "User not found") }), 50);
+    expect(r).toEqual({ remaining: [] });
+  });
+
+  it("stops at a real failure and keeps that step for the retry", async () => {
+    const boom = new Error("network");
+    const r = await runDeletionSteps(steps, ports([], { "dm:u2": boom }), 50);
+    expect(r.error).toBe(boom);
+    expect(r.remaining).toEqual(steps.slice(2));
+  });
+});
+
+describe("UserService deletion helpers", () => {
+  async function user() {
+    const u = new UserService((await makeStore()).store);
+    await u.create({ userId: "u1", username: "alice", email: "alice@example.com", passwordHash: "h", googleLinked: true, googleIndex: "g-idx", emailOptIn: false, now: 0 });
+    return u;
+  }
+
+  it("remembers groups the user left, and collects everything to purge", async () => {
+    const u = await user();
+    await u.addGroup({ id: "g1", name: "One" });
+    await u.addGroup({ id: "g2", name: "Two" });
+    await u.removeGroup("g2");
+    await u.addEntry(entry("e1", { groupIds: ["g3"] }));
+    await u.social.noteBlockedBy("u-blocker");
+    await u.inbox.touch({ userId: "u-chat", username: "chat" }, 1, true);
+    const data = await u.collectForDeletion();
+    expect(data).toMatchObject({
+      username: "alice",
+      email: "alice@example.com",
+      googleIndex: "g-idx",
+      groupIds: ["g1", "g2"],
+      connectedUserIds: ["u-blocker"],
+      conversationPeerIds: ["u-chat"],
+    });
+    expect(data.entries.map((e) => e.id)).toEqual(["e1"]);
+  });
+
+  it("forgetUser cleans social state and inbox, and does nothing for a missing account", async () => {
+    const u = await user();
+    await u.social.noteBlockedBy("u2");
+    await u.inbox.touch({ userId: "u2", username: "bob" }, 1, true);
+    await u.forgetUser("u2");
+    expect(await u.social.connectedUserIds()).toEqual([]);
+    expect(await u.inbox.list()).toEqual([]);
+    const { raw, store } = await makeStore();
+    await new UserService(store).forgetUser("u2");
+    expect(raw.data.size).toBe(0);
+  });
+});
+
+describe("checkDeletionConfirmation", () => {
+  it("requires the exact username, and the password when the account has one", () => {
+    expect(() => checkDeletionConfirmation({ confirm: "bob" }, "alice", false)).toThrow(/Type your username/);
+    expect(checkDeletionConfirmation({ confirm: " @Alice " }, "alice", false)).toBeNull();
+    expect(() => checkDeletionConfirmation({ confirm: "alice" }, "alice", true)).toThrow(/password/);
+    expect(checkDeletionConfirmation({ confirm: "alice", password: "pw" }, "alice", true)).toBe("pw");
+  });
+});

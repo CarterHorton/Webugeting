@@ -59,6 +59,13 @@ describe("login lockout", () => {
 });
 
 describe("UserService", () => {
+  it("is active only while the account exists", async () => {
+    const u = new UserService((await makeStore()).store);
+    expect(await u.isActive()).toBe(false);
+    await u.create({ userId: "u1", username: "alice", email: "alice@example.com", passwordHash: null, googleLinked: true, googleIndex: "gi", emailOptIn: false, now: 1 });
+    expect(await u.isActive()).toBe(true);
+  });
+
   async function newUser() {
     const u = new UserService((await makeStore()).store);
     await u.create({ userId: "u1", username: "alice", email: "alice@example.com", passwordHash: "h", googleLinked: false, emailOptIn: false, now: 1 });

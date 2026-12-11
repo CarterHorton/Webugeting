@@ -4,11 +4,11 @@ import { emailSenderFor } from "./email";
 import type { Env } from "./env";
 import { unwrap } from "./errors";
 
-export { GlobalStatsDO, GroupDO, RegistryDO, UserDO } from "./durable";
+export { DirectChatDO, GlobalStatsDO, GroupDO, RegistryDO, UserDO } from "./durable";
 
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    return handleRequest(request, env);
+  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return handleRequest(request, env, (p) => ctx.waitUntil(p));
   },
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {

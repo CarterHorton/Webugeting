@@ -1,10 +1,11 @@
-import type { GlobalStatsDO, GroupDO, RegistryDO, UserDO } from "./durable";
+import type { DirectChatDO, GlobalStatsDO, GroupDO, RegistryDO, UserDO } from "./durable";
 
 export interface Env {
   REGISTRY: DurableObjectNamespace<RegistryDO>;
   USERS: DurableObjectNamespace<UserDO>;
   GROUPS: DurableObjectNamespace<GroupDO>;
   GLOBAL_STATS: DurableObjectNamespace<GlobalStatsDO>;
+  DIRECT_CHATS: DurableObjectNamespace<DirectChatDO>;
 
   /** 32 random bytes, base64. Root of all at-rest encryption keys. Secret. */
   MASTER_KEY: string;
@@ -20,4 +21,10 @@ export interface Env {
   EMAIL_FROM?: string;
 
   ENVIRONMENT?: string;
+
+  /**
+   * One-time secret for claiming the owner role (Admin → "Become owner"). Only works while the
+   * app has no owner. Secret; remove it after use if you like.
+   */
+  ADMIN_BOOTSTRAP_TOKEN?: string;
 }

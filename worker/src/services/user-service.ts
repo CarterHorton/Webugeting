@@ -1,11 +1,15 @@
+import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
 import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
 import { isEntryDateLocked } from "../../../shared/time";
-import type { Me, PrivateEntry } from "../../../shared/types";
+import type { AdminUserSummary, Me, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 import { INITIAL_LOGIN_STATE, isLocked, nextLoginState, type LoginState } from "./lockout";
+import { PasswordResetService } from "./password-reset";
+import { InboxService } from "./direct-chat-service";
+import { SocialService } from "./social-service";
 
 export interface UserRecord {
   userId: string;
@@ -17,6 +21,14 @@ export interface UserRecord {
   /** PBKDF2 hash computed in the Worker; null for Google-only accounts. */
   passwordHash: string | null;
   googleLinked: boolean;
+  /** Bumped by a password reset to sign out every existing session. Missing means 0. */
+  sessionVersion?: number;
+  /** Blind index of the linked Google account, kept so deleting the account can release it. */
+  googleIndex?: string;
+  /** Staff role; missing means "user". */
+  role?: Role;
+  /** Set by a moderator; blocks sign-in and ends sessions until lifted. */
+  suspended?: Suspension;
   privacy: PrivacySettings;
   joinedAt: number;
 }
@@ -27,6 +39,7 @@ export interface NewUser {
   email: string;
   passwordHash: string | null;
   googleLinked: boolean;
+  googleIndex?: string;
   emailOptIn: boolean;
   now: number;
 }
@@ -38,6 +51,11 @@ export interface ProfilePatch {
   privacy?: unknown;
 }
 
+export type PasswordResetRequest =
+  | { kind: "link"; email: string; username: string; token: string }
+  | { kind: "google-only"; email: string; username: string }
+  | { kind: "throttled" };
+
 export interface GroupRef {
   id: string;
   name: string;
@@ -45,7 +63,17 @@ export interface GroupRef {
 
 /** One instance per user. Holds the user's private, encrypted copy of everything they log. */
 export class UserService {
-  constructor(private readonly store: EncryptedStore) {}
+  /** Friends, requests and blocks share the user's encrypted store. */
+  readonly social: SocialService;
+  /** Direct-message inbox (the messages themselves live in DirectChatDO). */
+  readonly inbox: InboxService;
+  private readonly resets: PasswordResetService;
+
+  constructor(private readonly store: EncryptedStore) {
+    this.social = new SocialService(store, () => this.isActive());
+    this.inbox = new InboxService(store, () => this.isActive());
+    this.resets = new PasswordResetService(store);
+  }
 
   private async record(): Promise<UserRecord> {
     const r = await this.store.get<UserRecord>("profile");
@@ -64,6 +92,7 @@ export class UserService {
       emailOptIn: u.emailOptIn,
       passwordHash: u.passwordHash,
       googleLinked: u.googleLinked,
+      ...(u.googleIndex ? { googleIndex: u.googleIndex } : {}),
       privacy: DEFAULT_PRIVACY,
       joinedAt: u.now,
     };
@@ -82,6 +111,7 @@ export class UserService {
       hasGoogle: r.googleLinked,
       privacy: r.privacy,
       joinedAt: r.joinedAt,
+      role: r.role ?? "user",
     };
   }
 
@@ -122,9 +152,125 @@ export class UserService {
     await this.store.put("login", nextLoginState(login, success, now));
   }
 
-  async setGoogleLinked(): Promise<void> {
+  // ----- password reset -----
+
+  /**
+   * Decides what the "forgot password" email should be. Google-only accounts are told to
+   * use Google instead of getting a link. "throttled" means send nothing.
+   */
+  async requestPasswordReset(now: number): Promise<PasswordResetRequest> {
+    const r = await this.record();
+    if (!(await this.resets.takeEmailSlot(now))) return { kind: "throttled" };
+    if (r.passwordHash === null) return { kind: "google-only", email: r.email, username: r.username };
+    return { kind: "link", email: r.email, username: r.username, token: await this.resets.issue(now) };
+  }
+
+  /** Checks a reset link before showing the form. Returns the username for the password rules. */
+  async checkPasswordReset(token: unknown, now: number): Promise<{ username: string; email: string }> {
+    // Token first: an unknown account has no token, so it fails exactly like a bad link.
+    await this.resets.verify(token, now);
+    const r = await this.record();
+    return { username: r.username, email: r.email };
+  }
+
+  /**
+   * Uses up the link, sets the new password (already hashed by the Worker), clears any login
+   * lock, and signs out every existing session. Returns the new session version.
+   */
+  async completePasswordReset(token: unknown, passwordHash: string, now: number): Promise<number> {
+    await this.resets.consume(token, now);
+    const r = await this.record();
+    r.passwordHash = passwordHash;
+    await this.store.put("profile", r);
+    await this.store.put("login", INITIAL_LOGIN_STATE);
+    return this.revokeSessions();
+  }
+
+  // ----- sessions -----
+
+  /** Ends every existing session (every cookie issued so far). Returns the new version. */
+  async revokeSessions(): Promise<number> {
+    const r = await this.record();
+    r.sessionVersion = (r.sessionVersion ?? 0) + 1;
+    await this.store.put("profile", r);
+    return r.sessionVersion;
+  }
+
+  /** Stamped into new session cookies. Refuses while the account is suspended. */
+  async sessionVersion(): Promise<number> {
+    const r = await this.record();
+    if (r.suspended) throw new AppError(403, "This account has been suspended. Contact support if you think this is a mistake.");
+    return r.sessionVersion ?? 0;
+  }
+
+  /** A session is valid while the account exists, isn't suspended, and nothing has revoked its version. */
+  async isSessionValid(version: number): Promise<boolean> {
+    const r = await this.store.get<UserRecord>("profile");
+    return r !== undefined && !r.suspended && (r.sessionVersion ?? 0) === version;
+  }
+
+  // ----- staff -----
+
+  async role(): Promise<Role> {
+    return (await this.record()).role ?? "user";
+  }
+
+  async setRole(role: Role): Promise<void> {
+    const r = await this.record();
+    if (role === "user") delete r.role;
+    else r.role = role;
+    await this.store.put("profile", r);
+  }
+
+  async suspend(reason: string, byUserId: string, now: number): Promise<void> {
+    const r = await this.record();
+    r.suspended = { at: now, reason, byUserId };
+    r.sessionVersion = (r.sessionVersion ?? 0) + 1;
+    await this.store.put("profile", r);
+  }
+
+  async unsuspend(): Promise<void> {
+    const r = await this.record();
+    delete r.suspended;
+    await this.store.put("profile", r);
+  }
+
+  /** What the admin dashboard shows about this account. */
+  async adminSummary(includeEmail: boolean): Promise<AdminUserSummary> {
+    const r = await this.record();
+    const social = await this.social.summary();
+    return {
+      userId: r.userId,
+      username: r.username,
+      email: includeEmail ? r.email : null,
+      role: r.role ?? "user",
+      suspended: r.suspended ?? null,
+      joinedAt: r.joinedAt,
+      hasPassword: r.passwordHash !== null,
+      hasGoogle: r.googleLinked,
+      groupCount: (await this.listGroups()).length,
+      friendCount: social.friends.length,
+      conversations: (await this.inbox.list()).map((c) => ({ userId: c.userId, username: c.username, lastAt: c.lastAt })),
+    };
+  }
+
+  /** Groups and conversations where this user may have live connections to close when signed out. */
+  async liveConnectionTargets(): Promise<{ groupIds: string[]; peerIds: string[] }> {
+    return {
+      groupIds: (await this.listGroups()).map((g) => g.id),
+      peerIds: (await this.inbox.list()).map((c) => c.userId),
+    };
+  }
+
+  /** False once the account is deleted (or never existed): its sessions stop working. */
+  async isActive(): Promise<boolean> {
+    return (await this.store.get("profile")) !== undefined;
+  }
+
+  async setGoogleLinked(googleIndex: string): Promise<void> {
     const r = await this.record();
     r.googleLinked = true;
+    r.googleIndex = googleIndex;
     await this.store.put("profile", r);
   }
 
@@ -173,8 +319,43 @@ export class UserService {
     await this.store.put("groups", groups);
   }
 
+  /** Leaving keeps their entries and messages in the group, so remember it for account deletion. */
   async removeGroup(id: string): Promise<void> {
     await this.store.put("groups", (await this.listGroups()).filter((g) => g.id !== id));
+    const past = (await this.store.get<string[]>("pastGroups")) ?? [];
+    if (!past.includes(id)) await this.store.put("pastGroups", [...past, id]);
+  }
+
+  // ----- account deletion -----
+
+  /** Everything needed to purge this account from the rest of the app, read before it is wiped. */
+  async collectForDeletion(): Promise<{
+    username: string;
+    email: string;
+    googleIndex: string | null;
+    entries: PrivateEntry[];
+    groupIds: string[];
+    connectedUserIds: string[];
+    conversationPeerIds: string[];
+  }> {
+    const r = await this.record();
+    const past = (await this.store.get<string[]>("pastGroups")) ?? [];
+    return {
+      username: r.username,
+      email: r.email,
+      googleIndex: r.googleIndex ?? null,
+      entries: await this.listEntries(),
+      groupIds: [...new Set([...(await this.listGroups()).map((g) => g.id), ...past])],
+      connectedUserIds: await this.social.connectedUserIds(),
+      conversationPeerIds: (await this.inbox.list()).map((c) => c.userId),
+    };
+  }
+
+  /** Removes a deleted user from this account's friends, blocks, invites and inbox. */
+  async forgetUser(userId: string): Promise<void> {
+    if (!(await this.isActive())) return;
+    await this.social.forget(userId);
+    await this.inbox.forget(userId);
   }
 
   // ----- public profile -----

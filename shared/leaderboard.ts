@@ -130,3 +130,25 @@ export function buildWeeklySnapshot(
     final,
   };
 }
+
+/**
+ * A published snapshot with one person removed, for account deletion. Remaining people keep
+ * their totals and are re-ranked; the week's category totals are recomputed from the entries
+ * that remain, so none of the removed person's money is left in it.
+ */
+export function removeFromSnapshot(snap: WeeklySnapshot, userId: string, remainingEntries: readonly LedgerEntry[]): WeeklySnapshot {
+  const metric = snap.metric ?? "earned";
+  const rerank = (rows: readonly RankedRow[]) => {
+    const kept = rows.filter((r) => r.userId !== userId);
+    return rankMembers(kept, new Map(kept.map((r) => [r.userId, r.totalCents])));
+  };
+  const weekly = rerank(snap.weekly);
+  const inWeek = scoredEntries(remainingEntries, metric).filter((e) => e.userId !== userId && weekIdForDate(e.date) === snap.weekId);
+  return {
+    ...snap,
+    weekly,
+    cumulative: rerank(snap.cumulative),
+    leaders: weekly.filter((r) => r.rank === 1 && r.totalCents > 0).map(({ userId: id, username }) => ({ userId: id, username })),
+    weeklyCategories: topCategories(sumByCategory(inWeek), 50),
+  };
+}

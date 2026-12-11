@@ -1,22 +1,29 @@
 import { isDefaultCategory } from "../../shared/categories";
-import { scoreCents } from "../../shared/leaderboard";
 import { validateEmail } from "../../shared/email";
 import { checkPassword } from "../../shared/password";
 import { toIsoDate } from "../../shared/time";
-import type { PrivateEntry } from "../../shared/types";
+import { canAct, canGrant, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
+import type { AuditEntry, PrivateEntry } from "../../shared/types";
 import { normalizeUsername, validateUsername } from "../../shared/username";
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
 import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
 import { GoogleStrategy, LocalStrategy } from "./auth/strategies";
 import { decryptJson, encryptJson } from "./crypto/aes";
-import { fromBase64Url, randomId, toBase64Url } from "./crypto/encoding";
-import { deriveAesKey, deriveHmacKey, importMasterKey } from "./crypto/keys";
-import { hashPassword } from "./crypto/password";
+import { fromBase64Url, randomId, timingSafeEqual, toBase64Url, utf8 } from "./crypto/encoding";
+import { deriveAesKey, deriveHmacKey, emailIndexKey, importMasterKey } from "./crypto/keys";
+import { hashPassword, verifyPassword } from "./crypto/password";
 import { blindIndex, signToken, verifyToken } from "./crypto/tokens";
 import type { Env } from "./env";
+import { emailSenderFor, googleOnlyResetEmail, passwordResetEmail } from "./email";
 import { AppError, badRequest, unwrap } from "./errors";
 import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
+import { checkDeletionConfirmation } from "./services/account-deletion";
+import { globalContributionCents } from "./services/global-stats-service";
+import { RESET_TTL_MS } from "./services/password-reset";
+import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, unblockUser, type SocialPort } from "./services/friend-flows";
+import { directChatName } from "./services/direct-chat-service";
+import type { IncomingResult, Person } from "./services/social-service";
 
 interface Ctx {
   request: Request;
@@ -24,6 +31,8 @@ interface Ctx {
   url: URL;
   now: number;
   session: Session | null;
+  /** Runs work after the response is sent (e.g. emails), so timing reveals nothing. */
+  waitUntil: (p: Promise<unknown>) => void;
 }
 
 // ---------------------------------------------------------------------------------
@@ -33,6 +42,7 @@ const registry = (env: Env) => env.REGISTRY.get(env.REGISTRY.idFromName("global"
 const globalStats = (env: Env) => env.GLOBAL_STATS.get(env.GLOBAL_STATS.idFromName("global"));
 const userObj = (env: Env, userId: string) => env.USERS.get(env.USERS.idFromName(userId));
 const groupObj = (env: Env, groupId: string) => env.GROUPS.get(env.GROUPS.idFromName(groupId));
+const dmObj = (env: Env, a: string, b: string) => env.DIRECT_CHATS.get(env.DIRECT_CHATS.idFromName(directChatName(a, b)));
 
 // ---------------------------------------------------------------------------------
 // Derived keys (cached per isolate)
@@ -51,7 +61,7 @@ function keys(env: Env): Promise<Keys> {
       keys: (async () => {
         const m = await importMasterKey(env.MASTER_KEY);
         return {
-          emailIndex: await deriveHmacKey(m, "email-index"),
+          emailIndex: await emailIndexKey(m),
           googleIndex: await deriveHmacKey(m, "google-index"),
           pending: await deriveAesKey(m, "pending-signup"),
           oauthState: await deriveHmacKey(m, "oauth-state"),
@@ -65,8 +75,14 @@ function keys(env: Env): Promise<Keys> {
 const isSecure = (env: Env) => env.APP_ORIGIN.startsWith("https://");
 const ID_RE = /^[A-Za-z0-9_-]{10,64}$/;
 
-function requireSession(ctx: Ctx): Session {
+/**
+ * The signed cookie proves who the user was. The account must also still exist and the
+ * cookie's session version must be current, so deleting the account or resetting the
+ * password ends every older session at once, on every device.
+ */
+async function requireSession(ctx: Ctx): Promise<Session> {
   if (!ctx.session) throw new AppError(401, "Please sign in");
+  if (!(await unwrap(userObj(ctx.env, ctx.session.userId).isSessionValid(ctx.session.version)))) throw new AppError(401, "Please sign in");
   return ctx.session;
 }
 
@@ -76,8 +92,14 @@ function requireId(params: Params, key: string): string {
   return v;
 }
 
-async function startSession(ctx: Ctx, s: Session, body: unknown, status = 200): Promise<Response> {
-  const cookie = await createSessionCookie(ctx.env.SESSION_SECRET, s, ctx.now, isSecure(ctx.env));
+/** A new session cookie, stamped with the account's current session version. */
+async function sessionCookie(env: Env, s: Omit<Session, "version">, now: number, version?: number): Promise<string> {
+  const v = version ?? (await unwrap(userObj(env, s.userId).sessionVersion()));
+  return createSessionCookie(env.SESSION_SECRET, { ...s, version: v }, now, isSecure(env));
+}
+
+async function startSession(ctx: Ctx, s: Omit<Session, "version">, body: unknown, status = 200, version?: number): Promise<Response> {
+  const cookie = await sessionCookie(ctx.env, s, ctx.now, version);
   return json(body, { status, headers: { "Set-Cookie": cookie } });
 }
 
@@ -150,6 +172,86 @@ router.on("POST", "/api/auth/login", async (ctx) => {
   return startSession(ctx, { userId: outcome.userId, username: outcome.username }, me);
 });
 
+// ----- password reset -----
+
+/**
+ * Always answers the same way, whether or not the email has an account, and sends the
+ * email after responding, so neither the reply nor its timing reveals who is registered.
+ */
+router.on("POST", "/api/auth/forgot-password", async (ctx) => {
+  const email = validateEmail(String((await readJson(ctx.request)).email ?? ""));
+  if (!email.ok) throw badRequest(email.error);
+  const env = ctx.env;
+  const now = ctx.now;
+  ctx.waitUntil(
+    (async () => {
+      const userId = await unwrap(registry(env).lookupEmail(await blindIndex((await keys(env)).emailIndex, email.value)));
+      if (!userId) return;
+      const req = await unwrap(userObj(env, userId).requestPasswordReset(now));
+      if (req.kind === "throttled") return;
+      const msg =
+        req.kind === "link"
+          ? passwordResetEmail(req.email, req.username, resetUrl(env, userId, req.token), RESET_TTL_MS / 60_000)
+          : googleOnlyResetEmail(req.email, req.username, `${env.APP_ORIGIN}/login`);
+      await emailSenderFor(env).send(msg);
+    })().catch((e) => console.error("password reset email failed", e instanceof Error ? e.message : "unknown")),
+  );
+  return json({ ok: true });
+});
+
+/** The token goes in the URL fragment, which browsers never send to servers or in Referer headers. */
+function resetUrl(env: Env, userId: string, token: string): string {
+  return `${env.APP_ORIGIN}/reset-password#u=${encodeURIComponent(userId)}&t=${encodeURIComponent(token)}`;
+}
+
+function resetTarget(body: Record<string, unknown>): string {
+  if (typeof body.userId !== "string" || !ID_RE.test(body.userId)) throw badRequest("This reset link is invalid or has expired. Request a new one.");
+  return body.userId;
+}
+
+router.on("POST", "/api/auth/reset-password/check", async (ctx) => {
+  const body = await readJson(ctx.request);
+  const { username } = await unwrap(userObj(ctx.env, resetTarget(body)).checkPasswordReset(body.token, ctx.now));
+  return json({ username });
+});
+
+router.on("POST", "/api/auth/reset-password", async (ctx) => {
+  const body = await readJson(ctx.request);
+  const userId = resetTarget(body);
+  const user = userObj(ctx.env, userId);
+  const { username, email } = await unwrap(user.checkPasswordReset(body.token, ctx.now));
+  const password = String(body.password ?? "");
+  const problems = checkPassword(password, { username, email });
+  if (problems.length) throw badRequest("Password is not strong enough", problems);
+  const version = await unwrap(user.completePasswordReset(body.token, await hashPassword(password), ctx.now));
+  // Every older session is now rejected; also close their live chat connections so those
+  // screens sign out right away instead of on their next request.
+  ctx.waitUntil(disconnectEverywhere(ctx.env, userId));
+  const me = await unwrap(user.getMe());
+  return startSession(ctx, { userId, username }, me, 200, version);
+});
+
+async function disconnectEverywhere(env: Env, userId: string): Promise<void> {
+  try {
+    const { groupIds, peerIds } = await unwrap(userObj(env, userId).liveConnectionTargets());
+    await Promise.all([
+      ...groupIds.map((id) => unwrap(groupObj(env, id).disconnectUser(userId))),
+      ...peerIds.map((peer) => unwrap(env.DIRECT_CHATS.get(env.DIRECT_CHATS.idFromName(directChatName(userId, peer))).disconnectUser(userId))),
+    ]);
+  } catch (e) {
+    // The sessions are already revoked; this only speeds up what those screens show.
+    console.error("closing live connections failed", e instanceof Error ? e.message : "unknown");
+  }
+}
+
+/** "Log out of all devices": every session ends, this one included. */
+router.on("POST", "/api/auth/logout-everywhere", async (ctx) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).revokeSessions());
+  ctx.waitUntil(disconnectEverywhere(ctx.env, s.userId));
+  return json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } });
+});
+
 router.on("POST", "/api/auth/logout", async (ctx) =>
   json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } }),
 );
@@ -177,7 +279,7 @@ function googleStrategy(env: Env): GoogleStrategy {
 router.on("GET", "/api/auth/google", async (ctx) => {
   const google = googleStrategy(ctx.env);
   const mode = ctx.url.searchParams.get("mode") === "link" ? "link" : "login";
-  if (mode === "link") requireSession(ctx);
+  if (mode === "link") await requireSession(ctx);
   const { url, state, codeVerifier } = google.begin();
   // state + PKCE verifier ride in a short-lived signed cookie scoped to the OAuth routes.
   const token = await signToken((await keys(ctx.env)).oauthState, {
@@ -216,16 +318,17 @@ router.on("GET", "/api/auth/google/callback", async (ctx) => {
   const googleIndex = await blindIndex(k.googleIndex, profile.sub);
 
   if (saved.mode === "link") {
-    if (!ctx.session || ctx.session.userId !== saved.uid) return fail("google_link_session");
-    await unwrap(registry(env).linkGoogle(googleIndex, ctx.session.userId));
-    await unwrap(userObj(env, ctx.session.userId).setGoogleLinked());
+    const session = ctx.session && (await unwrap(userObj(env, ctx.session.userId).isSessionValid(ctx.session.version))) ? ctx.session : null;
+    if (!session || session.userId !== saved.uid) return fail("google_link_session");
+    await unwrap(registry(env).linkGoogle(googleIndex, session.userId));
+    await unwrap(userObj(env, session.userId).setGoogleLinked(googleIndex));
     return redirect("/settings?linked=google", [clearOauth]);
   }
 
   const existing = await unwrap(registry(env).lookupGoogle(googleIndex));
   if (existing) {
     const me = await unwrap(userObj(env, existing).getMe());
-    const cookie = await createSessionCookie(env.SESSION_SECRET, { userId: existing, username: me.username }, ctx.now, isSecure(env));
+    const cookie = await sessionCookie(env, { userId: existing, username: me.username }, ctx.now);
     return redirect("/dashboard", [clearOauth, cookie]);
   }
   if (!profile.emailVerified) return fail("google_unverified");
@@ -272,6 +375,7 @@ router.on("POST", "/api/auth/google/complete", async (ctx) => {
         email: pending.email,
         passwordHash: null,
         googleLinked: true,
+        googleIndex: claim.googleIndex,
         emailOptIn: body.emailOptIn === true,
         now: ctx.now,
       }),
@@ -281,9 +385,8 @@ router.on("POST", "/api/auth/google/complete", async (ctx) => {
     throw e;
   }
   const me = await unwrap(userObj(env, claim.userId).getMe());
-  const sessionCookie = await createSessionCookie(env.SESSION_SECRET, { userId: claim.userId, username: claim.username }, ctx.now, isSecure(env));
   const headers = new Headers();
-  headers.append("Set-Cookie", sessionCookie);
+  headers.append("Set-Cookie", await sessionCookie(env, { userId: claim.userId, username: claim.username }, ctx.now));
   headers.append("Set-Cookie", serializeCookie(PENDING_COOKIE, "", { path: "/api/auth", maxAgeSeconds: 0, secure: isSecure(env) }));
   return json(me, { status: 201, headers });
 });
@@ -291,23 +394,43 @@ router.on("POST", "/api/auth/google/complete", async (ctx) => {
 // ----- me -----
 
 router.on("GET", "/api/me", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(userObj(ctx.env, s.userId).getMe()));
 });
 
 router.on("PATCH", "/api/me", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   return json(await unwrap(userObj(ctx.env, s.userId).updateProfile(body)));
 });
 
+/**
+ * Permanently deletes the account and everything tied to it (see services/account-deletion.ts).
+ * The login is freed and every session ends immediately; the rest is purged in the background.
+ */
+router.on("DELETE", "/api/me", async (ctx) => {
+  const s = await requireSession(ctx);
+  const user = userObj(ctx.env, s.userId);
+  const me = await unwrap(user.getMe());
+  const password = checkDeletionConfirmation(await readJson(ctx.request), me.username, me.hasPassword);
+  if (password !== null) {
+    const hash = await unwrap(user.getPasswordHash(ctx.now));
+    const ok = hash !== null && (await verifyPassword(password, hash));
+    await unwrap(user.recordLoginResult(ok, ctx.now));
+    // 403, not 401: the session is fine, and the browser treats 401 as "signed out".
+    if (!ok) throw new AppError(403, "That password is not right");
+  }
+  await unwrap(user.deleteAccount(s.userId, ctx.now));
+  return json({ ok: true }, { headers: { "Set-Cookie": clearSessionCookie(isSecure(ctx.env)) } });
+});
+
 router.on("GET", "/api/me/entries", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(userObj(ctx.env, s.userId).listEntries()));
 });
 
 router.on("POST", "/api/me/entries", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const env = ctx.env;
   const body = await readJson(ctx.request);
   const groupIds = Array.isArray(body.groupIds) ? [...new Set(body.groupIds.filter((g): g is string => typeof g === "string"))] : [];
@@ -338,46 +461,155 @@ router.on("POST", "/api/me/entries", async (ctx) => {
   const entry: PrivateEntry = { id, ...v.value, groupIds: accepted, createdAt: ctx.now };
   await unwrap(userObj(env, s.userId).addEntry(entry));
   // Private entries stay private: only entries shared with a group feed the (anonymous) global stats.
-  if (accepted.length > 0) await unwrap(globalStats(env).record(entry.categoryId, globalProfitCents(entry), entry.date));
+  if (accepted.length > 0) await unwrap(globalStats(env).record(entry.categoryId, globalContributionCents(entry), entry.date));
   return json({ entry, errors }, { status: 201 });
 });
 
-/** "Most profitable" categories: an entry adds what it earned minus what it cost, never below zero. */
-function globalProfitCents(e: { amountCents: number; expenseCents?: number }): number {
-  return Math.max(0, scoreCents(e, "profit"));
-}
-
 router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const env = ctx.env;
   const id = requireId(params, "id");
   const entry = await unwrap(userObj(env, s.userId).deleteEntry(id, ctx.now));
   for (const gid of entry.groupIds) await unwrap(groupObj(env, gid).removeEntry(s.userId, id, ctx.now));
-  if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalProfitCents(entry), entry.date));
+  if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalContributionCents(entry), entry.date));
   return json({ ok: true });
 });
 
 // ----- public profiles -----
 
-router.on("GET", "/api/users/:username", async (ctx, params) => {
-  const name = validateUsername(params.username ?? "");
+/** Resolves "@name" (or "name") to a user, or 404. */
+async function findUser(env: Env, raw: unknown): Promise<Person> {
+  const name = validateUsername(normalizeUsername(String(raw ?? "")));
   if (!name.ok) throw new AppError(404, "User not found");
-  const userId = await unwrap(registry(ctx.env).lookupUsername(name.value));
+  const userId = await unwrap(registry(env).lookupUsername(name.value));
   if (!userId) throw new AppError(404, "User not found");
-  return json(await unwrap(userObj(ctx.env, userId).getPublicProfile()));
+  return { userId, username: name.value };
+}
+
+router.on("GET", "/api/users/:username", async (ctx, params) => {
+  const user = await findUser(ctx.env, params.username);
+  return json(await unwrap(userObj(ctx.env, user.userId).getPublicProfile()));
+});
+
+// ----- friends & blocking -----
+
+/** A user's social state as seen by the two-sided flows in services/friend-flows.ts. */
+function socialPort(env: Env, userId: string): SocialPort {
+  const u = userObj(env, userId);
+  return {
+    checkOutgoing: (meId: string, to: Person) => unwrap(u.checkOutgoing(meId, to)),
+    receiveRequest: (from: Person, now: number) => unwrap(u.receiveRequest(from, now)),
+    recordOutgoing: (to: Person, r: IncomingResult, now: number) => unwrap(u.recordOutgoing(to, r, now)),
+    acceptIncoming: (fromId: string, now: number) => unwrap(u.acceptIncoming(fromId, now)),
+    confirmAccepted: (by: Person, now: number) => unwrap(u.confirmAccepted(by, now)),
+    sever: (id: string) => unwrap(u.sever(id)),
+    removeIncoming: (id: string) => unwrap(u.removeIncoming(id)),
+    block: (meId: string, target: Person, now: number) => unwrap(u.block(meId, target, now)),
+    unblock: (id: string) => unwrap(u.unblock(id)),
+    noteBlockedBy: (id: string) => unwrap(u.noteBlockedBy(id)),
+    removeBlockedBy: (id: string) => unwrap(u.removeBlockedBy(id)),
+  };
+}
+
+const me = (s: Session): Person => ({ userId: s.userId, username: s.username });
+
+router.on("GET", "/api/me/social", async (ctx) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).socialSummary()));
+});
+
+router.on("POST", "/api/friends/requests", async (ctx) => {
+  const s = await requireSession(ctx);
+  const target = await findUser(ctx.env, (await readJson(ctx.request)).username);
+  const status = await sendFriendRequest(me(s), socialPort(ctx.env, s.userId), target, socialPort(ctx.env, target.userId), ctx.now);
+  return json({ status, user: target }, { status: 201 });
+});
+
+router.on("POST", "/api/friends/requests/:userId/accept", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const fromId = requireId(params, "userId");
+  const friend = await acceptFriendRequest(me(s), socialPort(ctx.env, s.userId), fromId, socialPort(ctx.env, fromId), ctx.now);
+  return json({ friend });
+});
+
+/** Decline an incoming request, cancel an outgoing one, or unfriend. */
+router.on("DELETE", "/api/friends/:userId", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const otherId = requireId(params, "userId");
+  await severFriendship(s.userId, socialPort(ctx.env, s.userId), otherId, socialPort(ctx.env, otherId));
+  return json({ ok: true });
+});
+
+router.on("POST", "/api/blocks", async (ctx) => {
+  const s = await requireSession(ctx);
+  const target = await findUser(ctx.env, (await readJson(ctx.request)).username);
+  await blockUser(me(s), socialPort(ctx.env, s.userId), target, socialPort(ctx.env, target.userId), ctx.now);
+  return json({ ok: true, user: target }, { status: 201 });
+});
+
+// ----- direct messages (friends only) -----
+
+router.on("GET", "/api/dms", async (ctx) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).listConversations()));
+});
+
+router.on("GET", "/api/dms/:username/messages", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const peer = await findUser(ctx.env, params.username);
+  const beforeRaw = ctx.url.searchParams.get("before");
+  const before = beforeRaw && /^\d{1,15}$/.test(beforeRaw) ? Number(beforeRaw) : null;
+  const limit = Number(ctx.url.searchParams.get("limit") ?? "50") || 50;
+  const messages = await unwrap(dmObj(ctx.env, s.userId, peer.userId).list(s.userId, before, limit));
+  if (before === null) await unwrap(userObj(ctx.env, s.userId).markConversationRead(peer.userId));
+  return json(messages);
+});
+
+router.on("POST", "/api/dms/:username/messages", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const peer = await findUser(ctx.env, params.username);
+  // Both sides must still list each other as friends (blocking removes the friendship).
+  const [mine, theirs] = await Promise.all([
+    unwrap(userObj(ctx.env, s.userId).isFriend(peer.userId)),
+    unwrap(userObj(ctx.env, peer.userId).isFriend(s.userId)),
+  ]);
+  if (!mine || !theirs) throw new AppError(403, `You can only message friends. Add @${peer.username} as a friend first.`);
+  const body = await readJson(ctx.request);
+  const msg = await unwrap(dmObj(ctx.env, s.userId, peer.userId).send(me(s), peer, String(body.text ?? ""), ctx.now));
+  await Promise.all([
+    unwrap(userObj(ctx.env, s.userId).touchConversation(peer, msg.sentAt, false)),
+    unwrap(userObj(ctx.env, peer.userId).touchConversation(me(s), msg.sentAt, true)),
+  ]);
+  return json(msg, { status: 201 });
+});
+
+router.on("GET", "/api/dms/:username/socket", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  if (ctx.request.headers.get("Upgrade") !== "websocket") throw new AppError(426, "Expected WebSocket");
+  if (ctx.request.headers.get("Origin") !== ctx.env.APP_ORIGIN) throw new AppError(403, "Cross-site request blocked");
+  const peer = await findUser(ctx.env, params.username);
+  const headers = new Headers({ Upgrade: "websocket", "X-User-Id": s.userId });
+  return dmObj(ctx.env, s.userId, peer.userId).fetch(new Request("https://dm/socket", { headers }));
+});
+
+router.on("DELETE", "/api/blocks/:userId", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const otherId = requireId(params, "userId");
+  await unblockUser(s.userId, socialPort(ctx.env, s.userId), otherId, socialPort(ctx.env, otherId));
+  return json({ ok: true });
 });
 
 // ----- groups -----
 
 router.on("GET", "/api/groups", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const refs = await unwrap(userObj(ctx.env, s.userId).listGroups());
   const summaries = await Promise.all(refs.map((g) => unwrap(groupObj(ctx.env, g.id).summary(ctx.now))));
   return json(summaries);
 });
 
 router.on("POST", "/api/groups", async (ctx) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const env = ctx.env;
   const body = await readJson(ctx.request);
   const v = validateGroupInput(body, toIsoDate(ctx.now));
@@ -392,19 +624,19 @@ router.on("POST", "/api/groups", async (ctx) => {
 });
 
 router.on("GET", "/api/groups/:id", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).detail(s.userId, ctx.now)));
 });
 
 router.on("PATCH", "/api/groups/:id", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   if (typeof body.trackExpenses !== "boolean") throw badRequest("Nothing to update");
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).setTrackExpenses(s.userId, body.trackExpenses, ctx.now)));
 });
 
 router.on("POST", "/api/groups/:id/leave", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const id = requireId(params, "id");
   await unwrap(groupObj(ctx.env, id).leave(s.userId));
   await unwrap(userObj(ctx.env, s.userId).removeGroup(id));
@@ -412,7 +644,7 @@ router.on("POST", "/api/groups/:id/leave", async (ctx, params) => {
 });
 
 router.on("POST", "/api/groups/:id/invite", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const id = requireId(params, "id");
   const newCode = randomId(12);
   await unwrap(registry(ctx.env).setInvite(newCode, id));
@@ -427,24 +659,24 @@ router.on("POST", "/api/groups/:id/invite", async (ctx, params) => {
 });
 
 router.on("POST", "/api/groups/:id/categories", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   const cat = await unwrap(groupObj(ctx.env, requireId(params, "id")).addCategory(s.userId, String(body.label ?? ""), ctx.now));
   return json(cat, { status: 201 });
 });
 
 router.on("GET", "/api/groups/:id/entries", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).listEntries(s.userId)));
 });
 
 router.on("GET", "/api/groups/:id/leaderboard", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).snapshots(s.userId)));
 });
 
 router.on("GET", "/api/groups/:id/messages", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const beforeRaw = ctx.url.searchParams.get("before");
   const before = beforeRaw && /^\d{1,15}$/.test(beforeRaw) ? Number(beforeRaw) : null;
   const limit = Number(ctx.url.searchParams.get("limit") ?? "50") || 50;
@@ -452,14 +684,14 @@ router.on("GET", "/api/groups/:id/messages", async (ctx, params) => {
 });
 
 router.on("POST", "/api/groups/:id/messages", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
   const msg = await unwrap(groupObj(ctx.env, requireId(params, "id")).sendMessage(s, String(body.text ?? "")));
   return json(msg, { status: 201 });
 });
 
 router.on("GET", "/api/groups/:id/chat", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   if (ctx.request.headers.get("Upgrade") !== "websocket") throw new AppError(426, "Expected WebSocket");
   // Browsers do not apply CORS to WebSockets, so check Origin to stop cross-site socket hijacking.
   if (ctx.request.headers.get("Origin") !== ctx.env.APP_ORIGIN) throw new AppError(403, "Cross-site request blocked");
@@ -483,12 +715,46 @@ router.on("GET", "/api/invites/:code", async (ctx, params) => {
 });
 
 router.on("POST", "/api/invites/:code/join", async (ctx, params) => {
-  const s = requireSession(ctx);
+  const s = await requireSession(ctx);
   const code = params.code ?? "";
   const id = await groupForInvite(ctx.env, code);
   const summary = await unwrap(groupObj(ctx.env, id).join(s, code, ctx.now));
   await unwrap(userObj(ctx.env, s.userId).addGroup({ id, name: summary.name }));
   return json(summary);
+});
+
+// ----- inviting friends -----
+
+router.on("POST", "/api/groups/:id/invite-friend", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const groupId = requireId(params, "id");
+  const body = await readJson(ctx.request);
+  const targetId = typeof body.userId === "string" && ID_RE.test(body.userId) ? body.userId : null;
+  if (!targetId) throw badRequest("Choose a friend to invite");
+  if (!(await unwrap(userObj(ctx.env, s.userId).isFriend(targetId)))) throw new AppError(403, "You can only invite friends");
+  const { groupName } = await unwrap(groupObj(ctx.env, groupId).checkFriendInvite(s.userId, targetId, ctx.now));
+  // The friend's own object re-checks the friendship before storing the invite.
+  await unwrap(
+    userObj(ctx.env, targetId).receiveGroupInvite({ groupId, groupName, fromUserId: s.userId, fromUsername: s.username, at: ctx.now }),
+  );
+  return json({ ok: true }, { status: 201 });
+});
+
+router.on("POST", "/api/me/group-invites/:groupId/accept", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const groupId = requireId(params, "groupId");
+  const user = userObj(ctx.env, s.userId);
+  const invite = await unwrap(user.getGroupInvite(groupId));
+  const summary = await unwrap(groupObj(ctx.env, groupId).joinByFriendInvite(me(s), invite.fromUserId, ctx.now));
+  await unwrap(user.addGroup({ id: groupId, name: summary.name }));
+  await unwrap(user.removeGroupInvite(groupId));
+  return json(summary);
+});
+
+router.on("DELETE", "/api/me/group-invites/:groupId", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).removeGroupInvite(requireId(params, "groupId")));
+  return json({ ok: true });
 });
 
 // ----- global -----
@@ -501,7 +767,165 @@ router.on("GET", "/api/global/top-categories", async (ctx) => {
 // ---------------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------------
-export async function handleRequest(request: Request, env: Env): Promise<Response> {
+// ----- admin dashboard -----
+// Staff routes. Rules live in shared/roles.ts; every sensitive action needs a reason and is
+// written to the audit log. Non-staff get 404 so the dashboard's existence isn't advertised.
+
+interface Staff {
+  s: Session;
+  role: Role;
+}
+
+async function requireStaff(ctx: Ctx): Promise<Staff> {
+  const s = await requireSession(ctx);
+  const role = await unwrap(userObj(ctx.env, s.userId).role());
+  if (!isStaff(role)) throw new AppError(404, "Not found");
+  return { s, role };
+}
+
+/** Loads the target account and checks the staff member may do `action` to it. */
+async function staffTarget(ctx: Ctx, params: Params, action: StaffAction) {
+  const staff = await requireStaff(ctx);
+  const userId = requireId(params, "userId");
+  const target = await unwrap(userObj(ctx.env, userId).getMe());
+  if (!canAct(staff.role, action, target.role, userId === staff.s.userId)) throw new AppError(403, "You can't do that to this account");
+  return { staff, target };
+}
+
+function reasonFrom(body: Record<string, unknown>): string {
+  const r = validateReason(body.reason);
+  if (!r.ok) throw badRequest(r.error);
+  return r.value;
+}
+
+async function audit(ctx: Ctx, staff: Staff, action: AuditEntry["action"], target: { userId: string; username: string }, extra: { detail?: string; reason?: string } = {}) {
+  await unwrap(
+    registry(ctx.env).audit({ at: ctx.now, actorId: staff.s.userId, actorUsername: staff.s.username, action, targetId: target.userId, targetUsername: target.username, ...extra }),
+  );
+}
+
+/** One-time: whoever presents ADMIN_BOOTSTRAP_TOKEN while there's no owner becomes the owner. */
+router.on("POST", "/api/admin/bootstrap", async (ctx) => {
+  const s = await requireSession(ctx);
+  const expected = ctx.env.ADMIN_BOOTSTRAP_TOKEN ?? "";
+  const given = String((await readJson(ctx.request)).token ?? "");
+  // Compare digests, so the comparison takes the same time whatever the input's length.
+  const digest = async (v: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(v.slice(0, 512))));
+  const ok = expected.length >= 16 && timingSafeEqual(await digest(given), await digest(expected));
+  if (!ok) throw new AppError(403, "That bootstrap token is not right");
+  await unwrap(registry(ctx.env).claimOwner(s.userId));
+  await unwrap(userObj(ctx.env, s.userId).setRole("owner"));
+  await audit(ctx, { s, role: "owner" }, "bootstrap-owner", s);
+  return json(await unwrap(userObj(ctx.env, s.userId).getMe()));
+});
+
+router.on("GET", "/api/admin/users", async (ctx) => {
+  await requireStaff(ctx);
+  const q = normalizeUsername(ctx.url.searchParams.get("q") ?? "").replace(/[^a-z0-9_]/g, "");
+  const after = ctx.url.searchParams.get("after");
+  const [users, staff] = await Promise.all([
+    unwrap(registry(ctx.env).listUsers(q, after ? normalizeUsername(after) : null, 50)),
+    unwrap(registry(ctx.env).listStaff()),
+  ]);
+  const roles = new Map(staff.map((x) => [x.userId, x.role]));
+  return json(users.map((u) => ({ ...u, role: roles.get(u.userId) ?? "user" })));
+});
+
+router.on("GET", "/api/admin/staff", async (ctx) => {
+  await requireStaff(ctx);
+  const staff = await unwrap(registry(ctx.env).listStaff());
+  const rows = await Promise.all(staff.map(async (x) => ({ ...x, username: (await unwrap(userObj(ctx.env, x.userId).getMe())).username })));
+  return json(rows);
+});
+
+router.on("GET", "/api/admin/users/:userId", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "view");
+  const self = target.userId === staff.s.userId;
+  const summary = await unwrap(userObj(ctx.env, target.userId).adminSummary(canAct(staff.role, "view-email", target.role, self)));
+  return json({
+    user: summary,
+    can: {
+      suspend: canAct(staff.role, "suspend", target.role, self),
+      delete: canAct(staff.role, "delete", target.role, self),
+      reviewDms: canAct(staff.role, "review-dms", target.role, self),
+      grant: self ? [] : ROLES.filter((r) => canGrant(staff.role, target.role, r)),
+    },
+  });
+});
+
+router.on("POST", "/api/admin/users/:userId/role", async (ctx, params) => {
+  const staff = await requireStaff(ctx);
+  const userId = requireId(params, "userId");
+  if (userId === staff.s.userId) throw new AppError(403, "You can't change your own role");
+  const target = await unwrap(userObj(ctx.env, userId).getMe());
+  const role = (await readJson(ctx.request)).role;
+  if (!isRole(role) || !canGrant(staff.role, target.role, role)) throw new AppError(403, "You can't give that role");
+  await unwrap(userObj(ctx.env, userId).setRole(role));
+  await unwrap(registry(ctx.env).setStaffRole(userId, role));
+  await audit(ctx, staff, "set-role", target, { detail: `${target.role} → ${role}` });
+  return json({ ok: true });
+});
+
+router.on("POST", "/api/admin/users/:userId/suspend", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "suspend");
+  const reason = reasonFrom(await readJson(ctx.request));
+  await unwrap(userObj(ctx.env, target.userId).suspend(reason, staff.s.userId, ctx.now));
+  ctx.waitUntil(disconnectEverywhere(ctx.env, target.userId));
+  await audit(ctx, staff, "suspend", target, { reason });
+  return json({ ok: true });
+});
+
+router.on("DELETE", "/api/admin/users/:userId/suspend", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "suspend");
+  const reason = reasonFrom(await readJson(ctx.request));
+  await unwrap(userObj(ctx.env, target.userId).unsuspend());
+  await audit(ctx, staff, "unsuspend", target, { reason });
+  return json({ ok: true });
+});
+
+router.on("DELETE", "/api/admin/users/:userId", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "delete");
+  const reason = reasonFrom(await readJson(ctx.request));
+  // Logged first: afterwards the account (and its username) no longer exists.
+  await audit(ctx, staff, "delete-user", target, { reason });
+  await unwrap(userObj(ctx.env, target.userId).deleteAccount(target.userId, ctx.now));
+  return json({ ok: true });
+});
+
+/** Opening a conversation is logged every time, with the reason. POST so the reason isn't in a URL. */
+router.on("POST", "/api/admin/users/:userId/dms/:peerId", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "review-dms");
+  const peerId = requireId(params, "peerId");
+  const body = await readJson(ctx.request);
+  const reason = reasonFrom(body);
+  const before = typeof body.before === "number" ? body.before : null;
+  const messages = await unwrap(dmObj(ctx.env, target.userId, peerId).list(target.userId, before, 100));
+  const peer = messages.find((m) => m.userId === peerId)?.username ?? (await unwrap(userObj(ctx.env, peerId).getMe()).catch(() => null))?.username ?? "deleted user";
+  await audit(ctx, staff, "review-dms", target, { detail: `conversation with @${peer}${before ? " (older messages)" : ""}`, reason });
+  return json({ peer: { userId: peerId, username: peer }, messages });
+});
+
+router.on("DELETE", "/api/admin/users/:userId/dms/:peerId/messages/:messageId", async (ctx, params) => {
+  const { staff, target } = await staffTarget(ctx, params, "review-dms");
+  const peerId = requireId(params, "peerId");
+  const reason = reasonFrom(await readJson(ctx.request));
+  const removed = await unwrap(dmObj(ctx.env, target.userId, peerId).removeMessage(requireId(params, "messageId")));
+  await audit(ctx, staff, "remove-dm", { userId: removed.userId, username: removed.username }, { detail: `message: "${removed.text.slice(0, 200)}"`, reason });
+  return json({ ok: true });
+});
+
+router.on("GET", "/api/admin/audit", async (ctx) => {
+  const staff = await requireStaff(ctx);
+  if (staff.role !== "admin" && staff.role !== "owner") throw new AppError(403, "Only admins can see the audit log");
+  const before = Number(ctx.url.searchParams.get("before"));
+  return json(await unwrap(registry(ctx.env).listAudit(100, Number.isFinite(before) && before > 0 ? before : null)));
+});
+
+export async function handleRequest(
+  request: Request,
+  env: Env,
+  waitUntil: (p: Promise<unknown>) => void = (p) => void p,
+): Promise<Response> {
   const url = new URL(request.url);
   try {
     if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, { status: 404 });
@@ -511,7 +935,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (match === "method-not-allowed") return json({ error: "Method not allowed" }, { status: 405 });
     const now = Date.now();
     const session = await readSession(request, env.SESSION_SECRET, now);
-    return await match.handler({ request, env, url, now, session }, match.params);
+    return await match.handler({ request, env, url, now, session, waitUntil }, match.params);
   } catch (e) {
     return errorResponse(e);
   }

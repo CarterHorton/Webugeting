@@ -1,3 +1,4 @@
+import type { Role } from "./roles";
 import type { Category } from "./categories";
 import type { CategoryTotal, WeeklySnapshot } from "./leaderboard";
 import type { PrivacySettings } from "./privacy";
@@ -14,6 +15,8 @@ export interface Me {
   hasGoogle: boolean;
   privacy: PrivacySettings;
   joinedAt: number;
+  /** "user" for everyone but staff. Staff see the Admin dashboard. */
+  role: Role;
 }
 
 export interface PrivateEntry {
@@ -90,4 +93,76 @@ export type { WeeklySnapshot, CategoryTotal, Category, PrivacySettings };
 export interface ApiError {
   error: string;
   details?: string[];
+}
+
+/** Another user as seen in friends lists, requests and block lists. */
+export interface PersonRef {
+  userId: string;
+  username: string;
+  /** When the friendship, request or block started. */
+  at: number;
+}
+
+export interface SocialSummary {
+  friends: PersonRef[];
+  /** Requests other people sent you. */
+  incoming: PersonRef[];
+  /** Requests you sent that are still waiting. */
+  outgoing: PersonRef[];
+  blocked: PersonRef[];
+  /** Challenges friends have invited you to. */
+  groupInvites: GroupInvite[];
+}
+
+export interface GroupInvite {
+  groupId: string;
+  groupName: string;
+  fromUserId: string;
+  fromUsername: string;
+  at: number;
+}
+
+/** One row of the direct-message inbox. */
+export interface Conversation {
+  userId: string;
+  username: string;
+  lastAt: number;
+  /** Messages from them since you last opened the conversation. */
+  unread: number;
+}
+
+// ----- admin dashboard -----
+
+export interface Suspension {
+  at: number;
+  reason: string;
+  byUserId: string;
+}
+
+export interface AdminUserSummary {
+  userId: string;
+  username: string;
+  /** Only for admins and the owner; null otherwise. */
+  email: string | null;
+  role: Role;
+  suspended: Suspension | null;
+  joinedAt: number;
+  hasPassword: boolean;
+  hasGoogle: boolean;
+  groupCount: number;
+  friendCount: number;
+  /** People this user has direct-message conversations with. */
+  conversations: { userId: string; username: string; lastAt: number }[];
+}
+
+export interface AuditEntry {
+  at: number;
+  actorId: string;
+  actorUsername: string;
+  action: "bootstrap-owner" | "set-role" | "suspend" | "unsuspend" | "delete-user" | "review-dms" | "remove-dm";
+  targetId: string;
+  targetUsername: string;
+  /** e.g. the role change, or which conversation was opened. */
+  detail?: string;
+  reason?: string;
 }

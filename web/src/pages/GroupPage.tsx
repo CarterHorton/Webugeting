@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { categoryLabel, type Category } from "../../../shared/categories";
 import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
@@ -9,6 +9,7 @@ import { useAuth } from "../auth";
 import { CategoryBars } from "../components/CategoryBars";
 import { Chat } from "../components/Chat";
 import { RankTable } from "../components/RankTable";
+import { useSocial } from "../lib/social";
 import { categoryBreakdown, liveWeekStandings, localToday } from "../lib/stats";
 
 const TABS = ["leaderboard", "activity", "chat", "members"] as const;
@@ -24,6 +25,8 @@ export function GroupPage() {
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [entries, setEntries] = useState<GroupEntry[]>([]);
   const [error, setError] = useState("");
+  const { social } = useSocial();
+  const blockedIds = useMemo(() => new Set(social?.blocked.map((p) => p.userId)), [social]);
 
   useEffect(() => {
     setGroup(null);
@@ -59,7 +62,20 @@ export function GroupPage() {
       </nav>
       {tab === "leaderboard" && <LeaderboardTab group={group} entries={entries} myId={me.userId} />}
       {tab === "activity" && <ActivityTab group={group} entries={entries} />}
-      {tab === "chat" && <Chat groupId={group.id} myUserId={me.userId} readOnly={group.status === "archived"} />}
+      {tab === "chat" && (
+        <Chat
+          messagesPath={`/groups/${group.id}/messages`}
+          socketPath={`/groups/${group.id}/chat`}
+          sendViaSocket
+          myUserId={me.userId}
+          readOnly={group.status === "archived"}
+          readOnlyText="This challenge has ended. Chat is read-only."
+          label="Group chat"
+          placeholder="Message the group…"
+          emptyText="No messages yet. Share an idea or cheer someone on!"
+          hiddenUserIds={blockedIds}
+        />
+      )}
       {tab === "members" && <MembersTab group={group} setGroup={setGroup} myId={me.userId} hasEntries={entries.length > 0} />}
     </>
   );
@@ -223,7 +239,7 @@ function MembersTab({
         </ul>
         {isOwner && inviteUrl && group.status !== "archived" && (
           <>
-            <h3>Invite friends</h3>
+            <h3>Invite link</h3>
             <div className="row">
               <input readOnly value={inviteUrl} aria-label="Invite link" onFocus={(e) => e.target.select()} className="grow" />
               <button onClick={() => navigator.clipboard.writeText(inviteUrl)}>Copy</button>
@@ -231,6 +247,7 @@ function MembersTab({
             <button className="link" onClick={rotate}>Reset invite link</button>
           </>
         )}
+        {group.status !== "archived" && <InviteFriend group={group} />}
         {isOwner && group.status !== "archived" && (
           <>
             <h3>Scoring</h3>
@@ -261,5 +278,49 @@ function MembersTab({
         )}
       </section>
     </div>
+  );
+}
+
+/** Friends who aren't in the group yet, one click to invite. */
+function InviteFriend({ group }: { group: GroupDetail }) {
+  const { social } = useSocial();
+  const [chosen, setChosen] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [invited, setInvited] = useState<Set<string>>(new Set());
+  const inGroup = new Set(group.members.map((m) => m.userId));
+  const candidates = (social?.friends ?? []).filter((f) => !inGroup.has(f.userId) && !invited.has(f.userId));
+
+  async function invite(e: FormEvent) {
+    e.preventDefault();
+    const friend = candidates.find((f) => f.userId === chosen);
+    if (!friend) return;
+    try {
+      await api(`/groups/${group.id}/invite-friend`, { body: { userId: friend.userId } });
+      setInvited((prev) => new Set(prev).add(friend.userId));
+      setChosen("");
+      setMsg({ ok: true, text: `Invited @${friend.username}.` });
+    } catch (err) {
+      setMsg({ ok: false, text: errorText(err) });
+    }
+  }
+
+  return (
+    <>
+      <h3>Invite a friend</h3>
+      {!social ? null : candidates.length === 0 ? (
+        <p className="muted small">
+          {social.friends.length === 0 ? <>Add friends on the <Link to="/friends">Friends</Link> page to invite them here.</> : "All your friends are already here or invited."}
+        </p>
+      ) : (
+        <form onSubmit={invite} className="row">
+          <select aria-label="Friend to invite" value={chosen} onChange={(e) => setChosen(e.target.value)} className="grow">
+            <option value="">Choose a friend…</option>
+            {candidates.map((f) => <option key={f.userId} value={f.userId}>@{f.username}</option>)}
+          </select>
+          <button type="submit" disabled={!chosen}>Invite</button>
+        </form>
+      )}
+      {msg && <p className={msg.ok ? "success" : "error"}>{msg.text}</p>}
+    </>
   );
 }

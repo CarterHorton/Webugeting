@@ -1,14 +1,21 @@
+import type { Role } from "../../shared/roles";
+import type { AuditEntry } from "../../shared/types";
 import { DurableObject } from "cloudflare:workers";
 import type { PrivacySettings } from "../../shared/privacy";
-import type { PrivateEntry } from "../../shared/types";
-import { deriveAesKey, importMasterKey } from "./crypto/keys";
+import { toIsoDate } from "../../shared/time";
+import type { GroupInvite, PrivateEntry } from "../../shared/types";
+import { deriveAesKey, emailIndexKey, importMasterKey } from "./crypto/keys";
+import { blindIndex } from "./crypto/tokens";
 import { randomId } from "./crypto/encoding";
 import type { Env } from "./env";
-import { AppError, capture } from "./errors";
+import { AppError, capture, notFound, unwrap } from "./errors";
 import { EncryptedStore, type RawStorage } from "./storage/encrypted-store";
+import { planDeletion, runDeletionSteps, type DeletionPorts, type DeletionStep } from "./services/account-deletion";
+import { DirectChatService, directChatName } from "./services/direct-chat-service";
 import { GlobalStatsService } from "./services/global-stats-service";
 import { GroupService, type NewGroup, type UserRef } from "./services/group-service";
 import { RegistryService, type AccountClaim } from "./services/registry-service";
+import type { IncomingResult, Person } from "./services/social-service";
 import { UserService, type NewUser, type ProfilePatch } from "./services/user-service";
 
 /**
@@ -19,16 +26,22 @@ import { UserService, type NewUser, type ProfilePatch } from "./services/user-se
  * Methods return RpcResult envelopes (via `capture`) because RPC drops custom error fields.
  */
 abstract class EncryptedDurableObject<S> extends DurableObject<Env> {
+  private storeP?: Promise<EncryptedStore>;
   private svc?: Promise<S>;
   protected abstract readonly namespace: string;
   protected abstract build(store: EncryptedStore): S;
 
-  protected service(): Promise<S> {
-    this.svc ??= (async () => {
+  protected encryptedStore(): Promise<EncryptedStore> {
+    this.storeP ??= (async () => {
       const master = await importMasterKey(this.env.MASTER_KEY);
       const key = await deriveAesKey(master, `do:${this.namespace}:${this.ctx.id.toString()}`);
-      return this.build(new EncryptedStore(this.ctx.storage as unknown as RawStorage, key));
+      return new EncryptedStore(this.ctx.storage as unknown as RawStorage, key);
     })();
+    return this.storeP;
+  }
+
+  protected service(): Promise<S> {
+    this.svc ??= this.encryptedStore().then((store) => this.build(store));
     return this.svc;
   }
 }
@@ -47,9 +60,16 @@ export class RegistryDO extends EncryptedDurableObject<RegistryService> {
   async linkGoogle(i: string, userId: string) { return capture(async () => (await this.service()).linkGoogle(i, userId)); }
   async registerGroup(id: string, code: string) { return capture(async () => (await this.service()).registerGroup(id, code)); }
   async listActiveGroups() { return capture(async () => (await this.service()).listActiveGroups()); }
+  async listUsers(prefix: string, after: string | null, limit: number) { return capture(async () => (await this.service()).listUsers(prefix, after, limit)); }
+  async setStaffRole(userId: string, role: Role) { return capture(async () => (await this.service()).setStaffRole(userId, role)); }
+  async listStaff() { return capture(async () => (await this.service()).listStaff()); }
+  async claimOwner(userId: string) { return capture(async () => (await this.service()).claimOwner(userId)); }
+  async audit(entry: AuditEntry) { return capture(async () => (await this.service()).audit(entry)); }
+  async listAudit(limit: number, before: number | null) { return capture(async () => (await this.service()).listAudit(limit, before)); }
   async retireGroup(id: string) { return capture(async () => (await this.service()).retireGroup(id)); }
   async setInvite(code: string, id: string) { return capture(async () => (await this.service()).setInvite(code, id)); }
   async lookupInvite(code: string) { return capture(async () => (await this.service()).lookupInvite(code)); }
+  async forgetGroup(id: string, code: string | null) { return capture(async () => (await this.service()).forgetGroup(id, code)); }
   async deleteInvite(code: string) { return capture(async () => (await this.service()).deleteInvite(code)); }
 }
 
@@ -63,7 +83,22 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async updateProfile(p: ProfilePatch) { return capture(async () => (await this.service()).updateProfile(p)); }
   async getPasswordHash(now: number) { return capture(async () => (await this.service()).getPasswordHash(now)); }
   async recordLoginResult(ok: boolean, now: number) { return capture(async () => (await this.service()).recordLoginResult(ok, now)); }
-  async setGoogleLinked() { return capture(async () => (await this.service()).setGoogleLinked()); }
+  async requestPasswordReset(now: number) { return capture(async () => (await this.service()).requestPasswordReset(now)); }
+  async checkPasswordReset(token: unknown, now: number) { return capture(async () => (await this.service()).checkPasswordReset(token, now)); }
+  async completePasswordReset(token: unknown, hash: string, now: number) {
+    return capture(async () => (await this.service()).completePasswordReset(token, hash, now));
+  }
+  async setGoogleLinked(googleIndex: string) { return capture(async () => (await this.service()).setGoogleLinked(googleIndex)); }
+  async isActive() { return capture(async () => (await this.service()).isActive()); }
+  async role() { return capture(async () => (await this.service()).role()); }
+  async setRole(role: Role) { return capture(async () => (await this.service()).setRole(role)); }
+  async suspend(reason: string, byUserId: string, now: number) { return capture(async () => (await this.service()).suspend(reason, byUserId, now)); }
+  async unsuspend() { return capture(async () => (await this.service()).unsuspend()); }
+  async adminSummary(includeEmail: boolean) { return capture(async () => (await this.service()).adminSummary(includeEmail)); }
+  async revokeSessions() { return capture(async () => (await this.service()).revokeSessions()); }
+  async sessionVersion() { return capture(async () => (await this.service()).sessionVersion()); }
+  async isSessionValid(version: number) { return capture(async () => (await this.service()).isSessionValid(version)); }
+  async liveConnectionTargets() { return capture(async () => (await this.service()).liveConnectionTargets()); }
   async getNotificationEmail() { return capture(async () => (await this.service()).getNotificationEmail()); }
   async addEntry(e: PrivateEntry) { return capture(async () => (await this.service()).addEntry(e)); }
   async listEntries() { return capture(async () => (await this.service()).listEntries()); }
@@ -73,6 +108,159 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async removeGroup(id: string) { return capture(async () => (await this.service()).removeGroup(id)); }
   async getPublicProfile() { return capture(async () => (await this.service()).getPublicProfile()); }
   async setPrivacy(p: PrivacySettings) { return capture(async () => (await this.service()).updateProfile({ privacy: p })); }
+
+  // ----- friends & blocks (see services/social-service.ts) -----
+  private async social() { return (await this.service()).social; }
+  async socialSummary() { return capture(async () => (await this.social()).summary()); }
+  async isFriend(id: string) { return capture(async () => (await this.social()).isFriend(id)); }
+  async isBlocking(id: string) { return capture(async () => (await this.social()).isBlocking(id)); }
+  async blockedIds() { return capture(async () => (await this.social()).blockedIds()); }
+  async checkOutgoing(meId: string, to: Person) { return capture(async () => (await this.social()).checkOutgoing(meId, to)); }
+  async receiveRequest(from: Person, now: number) { return capture(async () => (await this.social()).receiveRequest(from, now)); }
+  async recordOutgoing(to: Person, r: IncomingResult, now: number) { return capture(async () => (await this.social()).recordOutgoing(to, r, now)); }
+  async acceptIncoming(fromId: string, now: number) { return capture(async () => (await this.social()).acceptIncoming(fromId, now)); }
+  async confirmAccepted(by: Person, now: number) { return capture(async () => (await this.social()).confirmAccepted(by, now)); }
+  async sever(id: string) { return capture(async () => (await this.social()).sever(id)); }
+  async removeIncoming(id: string) { return capture(async () => (await this.social()).removeIncoming(id)); }
+  async block(meId: string, target: Person, now: number) { return capture(async () => (await this.social()).block(meId, target, now)); }
+  async unblock(id: string) { return capture(async () => (await this.social()).unblock(id)); }
+  async noteBlockedBy(id: string) { return capture(async () => (await this.social()).noteBlockedBy(id)); }
+  async removeBlockedBy(id: string) { return capture(async () => (await this.social()).removeBlockedBy(id)); }
+  async receiveGroupInvite(i: GroupInvite) { return capture(async () => (await this.social()).receiveGroupInvite(i)); }
+  async getGroupInvite(groupId: string) { return capture(async () => (await this.social()).getGroupInvite(groupId)); }
+  async removeGroupInvite(groupId: string) { return capture(async () => (await this.social()).removeGroupInvite(groupId)); }
+
+  // ----- direct-message inbox -----
+  async listConversations() { return capture(async () => (await this.service()).inbox.list()); }
+  async touchConversation(peer: Person, at: number, fromPeer: boolean) { return capture(async () => (await this.service()).inbox.touch(peer, at, fromPeer)); }
+  async markConversationRead(peerId: string) { return capture(async () => (await this.service()).inbox.markRead(peerId)); }
+
+  // ----- account deletion -----
+
+  async forgetUser(userId: string) { return capture(async () => (await this.service()).forgetUser(userId)); }
+
+  /**
+   * Deletes this account. Synchronously: frees the username/email/Google login and erases
+   * everything stored here (so every session stops working). Then a background job, run by
+   * alarms in batches, purges the account from groups, other people and conversations.
+   */
+  async deleteAccount(userId: string, now: number) {
+    return capture(async () => {
+      const svc = await this.service();
+      if (!(await svc.isActive())) throw notFound("User not found");
+      const data = await svc.collectForDeletion();
+      const emailIndex = await blindIndex(await emailIndexKey(await importMasterKey(this.env.MASTER_KEY)), data.email);
+      await unwrap(this.registry().setStaffRole(userId, "user"));
+      await unwrap(
+        this.registry().releaseAccount({ userId, username: data.username, emailIndex, ...(data.googleIndex ? { googleIndex: data.googleIndex } : {}) }),
+      );
+      const steps = planDeletion({ ...data, today: toIsoDate(now) });
+      await this.ctx.storage.deleteAll();
+      await (await this.encryptedStore()).put("deletion", { userId, steps } satisfies DeletionJob);
+      await this.ctx.storage.setAlarm(Date.now());
+      return { steps: steps.length };
+    });
+  }
+
+  override async alarm(): Promise<void> {
+    const store = await this.encryptedStore();
+    const job = await store.get<DeletionJob>("deletion");
+    if (!job) return;
+    const { remaining, error } = await runDeletionSteps(job.steps, this.deletionPorts(job.userId), DELETION_BATCH);
+    if (remaining.length === 0) {
+      await this.ctx.storage.deleteAll();
+      return;
+    }
+    await store.put("deletion", { ...job, steps: remaining } satisfies DeletionJob);
+    if (error) console.error("account deletion step failed; retrying in a minute", error instanceof Error ? error.message : "unknown");
+    await this.ctx.storage.setAlarm(Date.now() + (error ? 60_000 : 1_000));
+  }
+
+  private registry() {
+    return this.env.REGISTRY.get(this.env.REGISTRY.idFromName("global"));
+  }
+
+  private deletionPorts(userId: string): DeletionPorts {
+    const env = this.env;
+    return {
+      subtractGlobal: async (categoryId, date, cents) =>
+        void (await unwrap(env.GLOBAL_STATS.get(env.GLOBAL_STATS.idFromName("global")).record(categoryId, -cents, date))),
+      purgeGroup: async (groupId) => {
+        const r = await unwrap(env.GROUPS.get(env.GROUPS.idFromName(groupId)).purgeUser(userId));
+        if (r.empty) await unwrap(this.registry().forgetGroup(groupId, r.inviteCode));
+      },
+      forgetPerson: async (otherId) => void (await unwrap(env.USERS.get(env.USERS.idFromName(otherId)).forgetUser(userId))),
+      deleteConversation: async (peerId) =>
+        void (await unwrap(env.DIRECT_CHATS.get(env.DIRECT_CHATS.idFromName(directChatName(userId, peerId))).wipe())),
+    };
+  }
+}
+
+/** Steps per alarm run: each run gets its own subrequest budget, far above this. */
+const DELETION_BATCH = 50;
+
+interface DeletionJob {
+  userId: string;
+  steps: DeletionStep[];
+}
+
+/**
+ * One per pair of users (see directChatName). New messages are pushed to both people's
+ * open sockets. Sockets are receive-only: sending goes through the Worker's REST route,
+ * which checks that the two are still friends first.
+ */
+export class DirectChatDO extends EncryptedDurableObject<DirectChatService> {
+  protected readonly namespace = "dm";
+  protected build(store: EncryptedStore) {
+    return new DirectChatService(store);
+  }
+  async list(userId: string, before: number | null, limit: number) { return capture(async () => (await this.service()).list(userId, before, limit)); }
+  async removeMessage(id: string) { return capture(async () => (await this.service()).removeMessage(id)); }
+  async send(from: Person, to: Person, text: string, now: number) {
+    return capture(async () => {
+      const msg = await (await this.service()).post(from, to, text, randomId(), now);
+      const payload = JSON.stringify({ type: "message", message: msg });
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          ws.send(payload);
+        } catch {
+          // Already closed; the runtime cleans it up.
+        }
+      }
+      return msg;
+    });
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
+    // Set by the API Worker after authenticating; this object isn't reachable from the internet.
+    const userId = request.headers.get("X-User-Id");
+    if (!userId) return new Response("Unauthorized", { status: 401 });
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1], [userId]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  override async webSocketMessage(): Promise<void> {
+    // Receive-only.
+  }
+
+  /** Closes a signed-out user's live connections; the browser rechecks its session on SIGNED_OUT_CLOSE. */
+  async disconnectUser(userId: string) {
+    return capture(() => closeSockets(this.ctx, userId, SIGNED_OUT_CLOSE, "Signed out"));
+  }
+
+  /** Account deletion: erases the whole conversation and disconnects both people. */
+  async wipe() {
+    return capture(async () => {
+      for (const ws of this.ctx.getWebSockets()) ws.close(4004, "Conversation deleted");
+      await this.ctx.storage.deleteAll();
+    });
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    ws.close(code === 1005 ? 1000 : code, "closing");
+  }
 }
 
 export class GlobalStatsDO extends EncryptedDurableObject<GlobalStatsService> {
@@ -105,6 +293,25 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
       await (await this.service()).leave(userId);
       // Someone who left must stop receiving the group's chat immediately.
       for (const ws of this.ctx.getWebSockets(userId)) ws.close(4004, "Left group");
+    });
+  }
+  /** Closes a signed-out user's live connections; the browser rechecks its session on SIGNED_OUT_CLOSE. */
+  async disconnectUser(userId: string) {
+    return capture(() => closeSockets(this.ctx, userId, SIGNED_OUT_CLOSE, "Signed out"));
+  }
+  async checkFriendInvite(inviterId: string, targetId: string, now: number) {
+    return capture(async () => (await this.service()).checkFriendInvite(inviterId, targetId, now));
+  }
+  async joinByFriendInvite(u: UserRef, inviterId: string, now: number) {
+    return capture(async () => (await this.service()).joinByFriendInvite(u, inviterId, now));
+  }
+  /** Account deletion: see GroupService.purgeUser. Wipes the object entirely if nobody is left. */
+  async purgeUser(userId: string) {
+    return capture(async () => {
+      const r = await (await this.service()).purgeUser(userId);
+      for (const ws of this.ctx.getWebSockets(r.empty ? undefined : userId)) ws.close(4004, "Account deleted");
+      if (r.empty) await this.ctx.storage.deleteAll();
+      return r;
     });
   }
   async rotateInvite(userId: string, code: string) { return capture(async () => (await this.service()).rotateInvite(userId, code)); }
@@ -178,6 +385,19 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
       } catch {
         // Socket already closed; the runtime will clean it up.
       }
+    }
+  }
+}
+
+/** WebSocket close code telling the browser its session was ended elsewhere (see web Chat). */
+export const SIGNED_OUT_CLOSE = 4001;
+
+function closeSockets(ctx: DurableObjectState, tag: string, code: number, reason: string): void {
+  for (const ws of ctx.getWebSockets(tag)) {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // Already closing.
     }
   }
 }

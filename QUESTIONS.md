@@ -39,7 +39,19 @@ The brief says the app uses relationships, but it doesn't say how people become 
 
 And should privacy settings have a "friends only" level between public and private?
 
-> Answer:
+> Answer: "Friends should be friends and unlocks easily inviting to a group and direct messaging. Includes the ability to block users as well."
+>
+> **Done:** friend requests (by @username or from a profile), accept/decline/cancel, unfriend, and blocking. Friends unlock direct messages and one-click challenge invites. Small calls I made:
+> - If you request someone who already requested you, you become friends right away.
+> - Blocking ends any friendship or pending request on both sides. The blocked person isn't told: their friend requests look "sent" but never arrive.
+> - You must unblock someone before sending them a request.
+> - Limits: 500 friends, 100 outgoing pending requests. Past 200 waiting incoming requests, new ones are dropped (anti-spam).
+>
+> - Any member (not just the owner) can invite a friend to a challenge. Joining that way needs no invite link, but the inviter must still be in the group.
+> - Blocking doesn't remove anyone from a challenge you share. Their group chat messages are hidden from you, but leaderboards stay complete.
+> - Direct messages: you can read old messages after unfriending, but you can't send new ones.
+>
+> **Still open:** a "friends only" privacy level for profile fields. It's easy to add if you want it.
 
 ### A4. "Posting": is there a social feed?
 You listed "posting" as something users might show publicly. Right now the only "posts" are the optional *"how I made it" notes* on earnings entries. Users can show recent notes on their public profile. Do you want a real post feed: status updates, likes, comments, a global or friends feed?
@@ -63,7 +75,9 @@ Both are important before launch.
 > - **One unavoidable cost:** every reputable provider needs a domain you own to send from. Gmail/Outlook addresses get rejected by DMARC when sent through a third party. A domain is about $10/yr at Cloudflare Registrar (at-cost pricing) and would also give you the custom domain needed for TLS 1.3-only (A2).
 > - **Until you have a domain:** Resend's test sender only delivers to your own account email. That's enough to test the weekly email to yourself.
 >
-> **Still open:** do you want to buy a domain? Password reset and email verification get built once email can actually send.
+> **Decided:** you have carterbhorton.com. Email sends from `noreply@mail.carterbhorton.com` (a subdomain, so app mail never affects your main domain). Setup steps: `docs/EMAIL.md`.
+>
+> **Done:** password reset. **Not built yet:** email verification at sign-up.
 
 ### A6. Hosting shape: Pages plus a separate Worker
 Pages Functions can't *define* Durable Objects or cron triggers. So the app is:
@@ -109,12 +123,31 @@ I used **"Hustle Board"** as a placeholder name (repo: Webugeting). The producti
 > Answer:
 
 ### A11. Account deletion, data export, moderation
-None of these are built yet:
-- **Account deletion / data export**: probably expected for financial data.
-- **Chat moderation**: report, block, owner removes a member.
-- **Group ownership transfer**: the owner can't currently leave while others remain.
+- **Account deletion: built** (Settings → Delete account). Decisions are in B20–B24 below.
+- **Data export**: not built. Since deletion is permanent and instant, do you want a "Download my data" button (JSON or CSV of entries and notes) offered before deleting?
+- **Chat moderation**: blocking is built (per user). Reporting, and owners removing a member, are not.
+- **Group ownership transfer**: happens automatically when the owner deletes their account (B21), but an owner still can't hand over the group and leave while others remain.
 
-Which do you want before launch?
+Which of the remaining ones do you want before launch?
+
+> Answer: (partly) "There should also be a delete account in the users account settings. This will delete all of their information... I want them to be able to completely remove all of their data."
+
+### A12. Deletion: instant, or a grace period?
+Right now deleting is **immediate and can't be undone**: there's no "undo within 30 days". A grace period is friendlier for mistakes but keeps financial data around longer, which works against why you asked for deletion. I kept it immediate; the confirmation asks for the username and password to make accidents unlikely. Keep it that way?
+
+> Answer:
+
+### A13. Moderation: when may staff read direct messages?
+You asked for a dashboard to "investigate direct messages for harassment or other terms of service infraction". Built (B25–B29). What it does now: any moderator can open **any** user's conversations, as long as they write a reason, and every opening is logged. Things to decide before launch:
+- **Reports first?** Many apps only let moderators read a conversation after one of its two people reports it. There's no "Report" button yet. Want one, and should review be limited to reported conversations?
+- **Terms of Service and Privacy Policy** must say that messages can be reviewed by moderators, when, and that reviews are logged. The Messages page already shows a short notice to that effect.
+- **Group chats** aren't in the dashboard yet (only DMs). Add them?
+- **Warnings and temporary suspensions** aren't built: suspensions last until lifted.
+
+> Answer:
+
+### A14. Audit log vs. "delete all my data"
+The audit log keeps who did what to whom: usernames, the reason, and the first 200 characters of any message a moderator removed. It is **not** erased when an account is deleted, because enforcement records are usually kept (e.g. to show why someone was banned). That conflicts with A11's "completely remove all of their data". Options: keep it as is (and say so in the Privacy Policy), keep it for a fixed time (e.g. 1 year), or replace a deleted user's name with "deleted user" in old entries. Which?
 
 > Answer:
 
@@ -128,7 +161,7 @@ Which do you want before launch?
 | B2 | **Password hashing:** PBKDF2-SHA256 at 100,000 iterations (the most Workers allows), done in the Worker so the Durable Object only stores the hash. Argon2id would need a WASM module. Want it? | `worker/src/crypto/password.ts` |
 | B3 | **Usernames:** 3–20 characters, letters/numbers/underscore, must start with a letter, case-insensitive unique, shown as `@name`, reserved words blocked, **can't be changed**. | `shared/username.ts` |
 | B4 | **Encryption at rest:** every Durable Object value is AES-256-GCM encrypted with a key unique to that object (HKDF from one `MASTER_KEY` secret). Storage keys (ids, dates) stay readable for lookups. Usernames appear in registry key names because they're public anyway. Emails and Google ids are stored only as HMAC "blind indexes" for lookup, and the email itself is encrypted inside the user's record. | `worker/src/storage`, `docs/SECURITY.md` |
-| B5 | **Sessions:** signed HttpOnly + Secure + SameSite=Lax cookie, 7 days, stateless. "Log out of all devices" isn't possible without a server-side check. Add it? | `worker/src/auth/session.ts` |
+| B5 | **Sessions:** signed HttpOnly + Secure + SameSite=Lax cookie, 7 days. Every signed-in request also checks the account still exists and the cookie's session version is current. **A password reset signs out every other device** (their open chat screens drop to sign-in within seconds), deleting the account ends all sessions, and **Settings → Log out of all devices** ends every session including the current one. | `worker/src/auth/session.ts` |
 | B6 | **Login throttling:** 5 wrong passwords lock the account for 15 minutes. | `worker/src/services/lockout.ts` |
 | B7 | **Google sign-in never auto-links** to an existing account with the same email (that would allow account takeover). Users sign in with their password, then link Google in Settings. | `worker/src/app.ts` |
 | B8 | **Group length:** 7 days to 24 months, chosen in days, weeks or months. Start date today or later. | `shared/time.ts` |
@@ -143,3 +176,13 @@ Which do you want before launch?
 | B17 | **Weekly email** goes only to members who opted in (checkbox at sign-up, changeable in Settings). | `worker/src/cron.ts` |
 | B18 | **Cron** runs daily at 09:00 UTC. Sunday runs publish the week; every run refreshes the global top 5 and archives ended groups. A missed run catches up automatically. | `worker/wrangler.toml` |
 | B19 | **Global top 5 uses profit** (earned − spent per shared entry, floored at $0). Expense tracking is a per-group setting that locks after the first entry. | `worker/src/app.ts`, `group-service.ts` |
+| B20 | **What account deletion removes:** the profile, every entry and note, settings, friends, requests, blocks, group invites and inbox. In every group they were ever in (including ones they left): their entries, their chat messages, and their rows in past weekly and final leaderboards. Every direct-message conversation they had is deleted **for both people**, as you asked. Their username, email and Google account become free to sign up again. | `worker/src/services/account-deletion.ts` |
+| B21 | **Groups after a member is deleted:** published leaderboards are re-ranked without them (other people keep their totals; the week's category totals are recomputed without their money). If they owned the group, the member who joined earliest becomes owner. A group with no one left is deleted entirely, invite code included. | `group-service.ts` `purgeUser`, `shared/leaderboard.ts` |
+| B22 | **Anonymous app-wide totals:** their shared earnings from the last 60 days (all that's kept) are subtracted from the global top-5 data. The published top 5 updates at the next daily run. | `account-deletion.ts` |
+| B23 | **How it runs:** the sign-in, the username and email, and everything in the user's own storage are removed instantly, and every session on every device stops working right away. The rest (groups, other people, conversations) is purged in the background in batches, usually within seconds, and retried every minute until done. This stays within the free-plan limits on requests. | `durable.ts` `UserDO.deleteAccount` |
+| B25 | **Staff roles:** user < moderator < admin < owner. Moderators find users, review DMs, remove messages and suspend. Admins also delete accounts, see emails, read the audit log and appoint moderators. The owner (you) appoints admins. Staff only act on lower ranks, never on themselves, and can't change their own role. | `shared/roles.ts` |
+| B26 | **Becoming owner:** set the `ADMIN_BOOTSTRAP_TOKEN` secret, sign in, open `/admin`, and enter it. It works only while the app has no owner, so it can't be reused later to take over. (Username lists were rejected for this: someone could register a listed name first.) | `docs/CI.md`, `/api/admin/bootstrap` |
+| B27 | **Reasons and audit log:** suspending, lifting, deleting, opening a conversation, and removing a message all need a reason (10–500 characters). Every staff action is logged with who, what, when and why, including each time a conversation is opened. Only admins and the owner can read the log. | `registry-service.ts` |
+| B28 | **Suspension:** signs the person out everywhere (closing open chats) and blocks sign-in with "This account has been suspended"; their data is kept and nothing is shown to others. Lasts until lifted. | `user-service.ts` |
+| B29 | **Admin deletion** is the same full purge as deleting your own account (B20–B23). Non-staff who visit `/api/admin/*` get "Not found", and the Admin link only shows for staff. | `worker/src/app.ts` |
+| B24 | **Confirmation:** type your username; accounts with a password must also enter it (wrong guesses count toward the sign-in lockout). Google-only accounts confirm with the username alone. Want a fresh Google sign-in required too? | `account-deletion.ts`, `Settings.tsx` |

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Me } from "../../shared/types";
-import { api, ApiError } from "./api";
+import { api, ApiError, SESSION_ENDED_EVENT } from "./api";
 
 interface AuthState {
   me: Me | null;
@@ -30,6 +30,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const ended = () => setMe(null);
+    window.addEventListener(SESSION_ENDED_EVENT, ended);
+    return () => window.removeEventListener(SESSION_ENDED_EVENT, ended);
+  }, []);
 
   const logout = useCallback(async () => {
     await api("/auth/logout", { method: "POST", body: {} });
