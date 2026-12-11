@@ -9,8 +9,8 @@
 :root {
   --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", Consolas, monospace;
-  --radius: 14px;
-  --radius-sm: 10px;
+  --radius: 6px;
+  --radius-sm: 4px;
   --pad: 1.5rem;
   --gap: 1rem;
   --control: 44px;
@@ -47,6 +47,8 @@
   --text-faint: #8A96A0;
   --on-primary: #F4F6F7;
   --glow: var(--glow-dark);
+  /* Dark only: the kit's dot grid behind everything. */
+  --dot-grid: radial-gradient(circle, #1A2026 1px, transparent 1.2px);
   --tint: var(--tint-dark);
   --tint-text: var(--tint-text-dark);
   --danger: #FF8A80;
@@ -56,6 +58,7 @@
 /* Light: the same system on Paper. */
 :root[data-theme="light"] {
   color-scheme: light;
+  --dot-grid: none;
   --surface-0: #F4F6F7;
   --surface-1: #FFFFFF;
   --surface-2: #EEF1F3;
@@ -76,6 +79,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]), :root[data-theme="system"] {
     color-scheme: light;
+    --dot-grid: none;
     --surface-0: #F4F6F7;
     --surface-1: #FFFFFF;
     --surface-2: #EEF1F3;
@@ -112,7 +116,7 @@
 .mono, .num, .stat-value, .bar-value, kbd, code { font-family: var(--font-mono); }
 
 * { box-sizing: border-box; }
-body { margin: 0; }
+body { margin: 0; background-image: var(--dot-grid); background-size: 24px 24px; }
 main { max-width: 1120px; margin: 0 auto; padding: var(--pad) 1rem 4rem; }
 h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 0.5rem; }
 h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 0.75rem; }
@@ -266,7 +270,7 @@ ul.plain { list-style: none; padding: 0; margin: 0.5rem 0; display: flex; flex-d
 /* Filter chips (kit 03) */
 .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 button.chip {
-  min-height: 36px; padding: 0 0.9rem; border-radius: 999px; font-size: 0.9rem; font-weight: 500;
+  min-height: 36px; padding: 0 0.9rem; border-radius: 4px; font-size: 0.9rem; font-weight: 500;
   background: transparent; color: var(--text-secondary) !important; border: 1px solid var(--border-strong);
 }
 button.chip.on { background: var(--text-primary); color: var(--surface-0) !important; border-color: var(--text-primary); font-weight: 600; }
@@ -276,7 +280,7 @@ button.chip:disabled { opacity: 0.4; }
 .segmented { display: flex; background: var(--surface-0); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px; gap: 4px; }
 .segment {
   flex: 1; display: flex !important; flex-direction: row !important; align-items: center; justify-content: center; text-align: center;
-  min-height: calc(var(--control) - 6px); border-radius: 7px; font-family: var(--font-mono); font-size: 0.82rem; font-weight: 500;
+  min-height: calc(var(--control) - 6px); border-radius: 3px; font-family: var(--font-mono); font-size: 0.82rem; font-weight: 500;
   color: var(--text-secondary); cursor: pointer; padding: 0 0.4rem;
 }
 .segment.on { background: var(--primary); color: var(--on-primary); }
@@ -324,9 +328,7 @@ button.chip:disabled { opacity: 0.4; }
 .onboarding { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--gap); }
 .ob-head { display: flex; justify-content: space-between; align-items: center; }
 .ob-progress { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 0; margin: 0; }
-.ob-progress li { height: 6px; border-radius: 3px; background: var(--track); }
-.ob-progress li.done { background: var(--primary); }
-.ob-progress li.current { background: var(--glow); }
+.ob-progress li { position: relative; overflow: hidden; height: 4px; border-radius: 1px; background: var(--track); }
 .ob-card { display: flex; flex-direction: column; gap: 1.1rem; margin: 0; }
 .ob-card h1 { font-size: 1.6rem; margin: 0; outline: none; }
 .ob-intro { margin: -0.6rem 0 0; }
@@ -352,3 +354,51 @@ button.chip:disabled { opacity: 0.4; }
 .personalize p { margin: 0; }
 .personalize .button { background: var(--primary); }
 .stat.goal { flex-direction: row; }
+
+/* ----- motion (kit v2). The reduce-motion rules above turn all of this off. ----- */
+:root { --dur-fast: 120ms; --dur-base: 240ms; --dur-slow: 420ms; --ease: cubic-bezier(.2, .8, .2, 1); }
+@keyframes wb-in-fwd { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes wb-in-back { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+@keyframes wb-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes wb-type { from { width: 0; } to { width: calc(var(--n) * 1ch); } }
+@keyframes wb-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes wb-scan { from { transform: translateX(-100%); } to { transform: translateX(320%); } }
+@keyframes wb-pop { 0% { transform: scale(0); } 70% { transform: scale(1.3); } 100% { transform: scale(1); } }
+@keyframes wb-draw { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
+
+.ob-card { animation: wb-in-fwd var(--dur-slow) var(--ease) both; }
+.ob-card[data-dir="back"] { animation-name: wb-in-back; }
+.ob-prompt { display: inline-flex; align-items: center; gap: 3px; }
+.ob-prompt .typed { display: inline-block; overflow: hidden; white-space: nowrap; animation: wb-type 520ms steps(var(--n)) both; }
+.ob-prompt .cursor { width: 7px; height: 14px; background: var(--glow); animation: wb-blink 1.1s steps(1) infinite; }
+
+.ob-progress li::before {
+  content: ""; position: absolute; inset: 0; background: var(--primary); transform: scaleX(0); transform-origin: left;
+  transition: transform var(--dur-slow) var(--ease), background-color var(--dur-base);
+}
+.ob-progress li.done::before { transform: scaleX(1); }
+.ob-progress li.current::before { transform: scaleX(1); background: var(--glow); }
+.ob-progress li.current::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 30%; background: #F4F6F7; opacity: .55;
+  animation: wb-scan 1.6s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+
+.choices .choice {
+  animation: wb-rise 320ms var(--ease) both; animation-delay: calc(120ms + var(--i, 0) * 50ms);
+  transition: background-color var(--dur-base), border-color var(--dur-base), color var(--dur-base), transform var(--dur-fast) var(--ease);
+}
+.choice:active { transform: scale(.98); }
+.choice.on::before { animation: wb-pop var(--dur-base) var(--ease) both; }
+button.chip { transition: background-color var(--dur-base), color var(--dur-base), border-color var(--dur-base), transform var(--dur-fast) var(--ease); }
+button.chip:active:not(:disabled) { transform: scale(.97); }
+button.chip .tick { display: inline-block; animation: wb-pop var(--dur-base) var(--ease) both; }
+.segment, .swatch, .preview, .preview .bar-fill { transition: background-color var(--dur-base), border-color var(--dur-base), color var(--dur-base), box-shadow var(--dur-base); }
+body, .card, .topbar { transition: background-color var(--dur-slow), border-color var(--dur-slow), color var(--dur-slow); }
+.suggestions > li { animation: wb-rise var(--dur-slow) var(--ease) both; animation-delay: calc(150ms + var(--i, 0) * 110ms); }
+
+.ob-done .mark path { stroke-dasharray: 60; animation: wb-draw 900ms var(--ease) 150ms both; }
+.ob-done .mark rect:last-child { animation: wb-blink 1.1s steps(1) 1s infinite; }
+.ob-boot { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: .8rem; line-height: 1.8; color: var(--text-faint); }
+.ob-boot li { animation: wb-rise var(--dur-base) var(--ease) both; animation-delay: calc(300ms + var(--i) * 260ms); }
+.ob-boot .ok { color: var(--glow); }
+.ob-done .rise { animation: wb-rise var(--dur-slow) var(--ease) both; animation-delay: var(--d); }

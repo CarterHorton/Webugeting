@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ACCENTS, DENSITIES, THEMES, type Appearance } from "../../../shared/appearance";
 import { DEFAULT_CATEGORIES } from "../../../shared/categories";
@@ -47,6 +47,7 @@ export function Onboarding() {
   const [step, setStep] = useState<OnboardingStep | "done">("motivation");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [dir, setDir] = useState<"fwd" | "back">("fwd");
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -70,8 +71,9 @@ export function Onboarding() {
   if (!view) return <p className={error ? "error" : "muted"}>{error || "Loading…"}</p>;
 
   const index = step === "done" ? ONBOARDING_STEPS.length : ONBOARDING_STEPS.indexOf(step);
-  const go = (i: number) => {
+  const go = (i: number, d: "fwd" | "back" = "fwd") => {
     setError("");
+    setDir(d);
     setStep(ONBOARDING_STEPS[i] ?? "done");
   };
 
@@ -106,14 +108,19 @@ export function Onboarding() {
       <div className="onboarding">
         <section className="card ob-card ob-done">
           <Mark size={44} />
-          <p className="mono glow small">~/welcome --done</p>
-          <h1 tabIndex={-1} ref={heading}>You're all set{me ? `, @${me.username}` : ""}.</h1>
-          <p className="muted">
+          <ol className="ob-boot" aria-hidden="true">
+            <li style={vars({ "--i": 0 })}>&gt; saving profile ....... <span className="ok">ok</span></li>
+            <li style={vars({ "--i": 1 })}>&gt; applying your look .... <span className="ok">ok</span></li>
+            <li style={vars({ "--i": 2 })}>&gt; picking first hustle .. <span className="ok">ok</span></li>
+          </ol>
+          <p className="mono glow small rise" style={vars({ "--d": "1100ms" })}>~/welcome --done</p>
+          <h1 tabIndex={-1} ref={heading} className="rise" style={vars({ "--d": "1200ms" })}>You're all set{me ? `, @${me.username}` : ""}.</h1>
+          <p className="muted rise" style={vars({ "--d": "1300ms" })}>
             {top ? <>Your best bet to start: <strong>{categoryLabel(top.categoryId)}</strong>. </> : null}
             {view.profile.weeklyGoalCents ? <>Your weekly goal is <span className="mono">{formatCents(view.profile.weeklyGoalCents)}</span>. </> : null}
             You can change any of this in Settings.
           </p>
-          <div className="row">
+          <div className="row rise" style={vars({ "--d": "1400ms" })}>
             <button type="button" onClick={() => navigate("/dashboard")}>Log your first earnings</button>
             <Link className="button secondary" to="/groups/new">Start a challenge</Link>
           </div>
@@ -122,12 +129,19 @@ export function Onboarding() {
     );
   }
 
-  const props: StepProps = { view, busy, onSave: (body) => save(step, body), onSkip: () => skip(step), onBack: index > 0 ? () => go(index - 1) : undefined, error, heading };
+  const props: StepProps = { view, busy, onSave: (body) => save(step, body), onSkip: () => skip(step), onBack: index > 0 ? () => go(index - 1, "back") : undefined, error, heading, dir };
+  const prompt = `~/welcome --step ${index + 1}/${ONBOARDING_STEPS.length}`;
 
   return (
     <div className="onboarding">
       <div className="ob-head">
-        <span className="mono faint small">~/welcome --step {index + 1}/{ONBOARDING_STEPS.length}</span>
+        <span className="ob-prompt mono faint small">
+          {/* The key restarts the typing animation on every step. */}
+          <span key={step} className="typed" style={vars({ "--n": prompt.length })}>
+            {prompt}
+          </span>
+          <span className="cursor" aria-hidden="true" />
+        </span>
         <button type="button" className="ghost small" onClick={finish} disabled={busy}>
           Skip setup
         </button>
@@ -162,7 +176,12 @@ interface StepProps {
   onSkip: () => Promise<void>;
   onBack?: () => void;
   heading: React.RefObject<HTMLHeadingElement | null>;
+  /** Which way the last move went, so the card slides in from the matching side. */
+  dir: "fwd" | "back";
 }
+
+/** Inline CSS custom properties (--i, --n, --d) for the kit's staggered animations. */
+const vars = (v: Record<string, string | number>) => v as CSSProperties;
 
 function StepCard(p: StepProps & { title: string; intro: ReactNode; canSave?: boolean; saveLabel?: string; body: () => unknown; children: ReactNode }) {
   function submit(e: FormEvent) {
@@ -170,7 +189,7 @@ function StepCard(p: StepProps & { title: string; intro: ReactNode; canSave?: bo
     void p.onSave(p.body());
   }
   return (
-    <form className="card ob-card" onSubmit={submit} noValidate>
+    <form className="card ob-card" data-dir={p.dir} onSubmit={submit} noValidate>
       <h1 tabIndex={-1} ref={p.heading}>{p.title}</h1>
       <p className="muted ob-intro">{p.intro}</p>
       {p.children}
@@ -197,9 +216,9 @@ function StepCard(p: StepProps & { title: string; intro: ReactNode; canSave?: bo
 }
 
 /** A visually-hidden radio inside a selectable card or segment; the label is the click target. */
-function Choice(props: { name: string; checked: boolean; onChange: () => void; className?: string; children: ReactNode }) {
+function Choice(props: { name: string; checked: boolean; onChange: () => void; className?: string; style?: CSSProperties; children: ReactNode }) {
   return (
-    <label className={`${props.className ?? "choice"}${props.checked ? " on" : ""}`}>
+    <label className={`${props.className ?? "choice"}${props.checked ? " on" : ""}`} style={props.style}>
       <input type="radio" className="sr-only" name={props.name} checked={props.checked} onChange={props.onChange} />
       {props.children}
     </label>
@@ -209,7 +228,7 @@ function Choice(props: { name: string; checked: boolean; onChange: () => void; c
 function Chip(props: { on: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" className={`chip${props.on ? " on" : ""}`} aria-pressed={props.on} disabled={props.disabled} onClick={props.onClick}>
-      {props.on ? "✓ " : ""}
+      {props.on && <span className="tick" aria-hidden="true">✓ </span>}
       {props.children}
     </button>
   );
@@ -221,8 +240,8 @@ function MotivationStep(p: StepProps) {
     <StepCard {...p} title="What brings you to WeBudgeting?" intro="Pick the one that fits best. It shapes what we suggest." canSave={motivation !== null} body={() => ({ motivation })}>
       <fieldset className="choices">
         <legend className="sr-only">What brings you here</legend>
-        {MOTIVATIONS.map((m) => (
-          <Choice key={m.id} name="motivation" checked={motivation === m.id} onChange={() => setMotivation(m.id)}>
+        {MOTIVATIONS.map((m, i) => (
+          <Choice key={m.id} name="motivation" style={vars({ "--i": i })} checked={motivation === m.id} onChange={() => setMotivation(m.id)}>
             {m.label}
           </Choice>
         ))}
@@ -347,7 +366,7 @@ function SuggestionsStep(p: StepProps) {
     <StepCard {...p} title="Ideas picked for you" intro="Based on your answers. These are starting points, not rules; you can log any kind of hustle." body={() => ({})}>
       <ol className="suggestions">
         {p.view.suggestions.map((s, i) => (
-          <li key={s.categoryId} className={i === 0 ? "card tint" : "card"}>
+          <li key={s.categoryId} className={i === 0 ? "card tint" : "card"} style={vars({ "--i": i })}>
             <span className="mono small faint">#{i + 1}</span>
             <strong>{categoryLabel(s.categoryId)}</strong>
             <ul>
@@ -441,13 +460,13 @@ function PrivacyStep(p: StepProps) {
     >
       <fieldset className="choices">
         <legend className="sr-only">Profile visibility</legend>
-        {PRIVACY_PRESETS.map((x) => (
-          <Choice key={x.id} name="preset" checked={preset === x.id} onChange={() => setPreset(x.id)}>
+        {PRIVACY_PRESETS.map((x, i) => (
+          <Choice key={x.id} name="preset" style={vars({ "--i": i })} checked={preset === x.id} onChange={() => setPreset(x.id)}>
             <strong>{x.label}</strong>
             <span className="muted small">{x.description}</span>
           </Choice>
         ))}
-        <Choice name="preset" checked={preset === "custom"} onChange={() => setPreset("custom")}>
+        <Choice name="preset" style={vars({ "--i": PRIVACY_PRESETS.length })} checked={preset === "custom"} onChange={() => setPreset("custom")}>
           <strong>Customize</strong>
           <span className="muted small">Choose each item yourself.</span>
         </Choice>
