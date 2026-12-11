@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { validateEmail } from "../../../shared/email";
 import { isStrongPassword } from "../../../shared/password";
 import type { Me } from "../../../shared/types";
-import { validateUsername } from "../../../shared/username";
+import { validateNewUsername } from "../../../shared/username";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 import { PasswordChecklist } from "../components/PasswordChecklist";
@@ -17,7 +17,7 @@ export function useUsernameCheck(username: string): string {
       setStatus("");
       return;
     }
-    const v = validateUsername(username);
+    const v = validateNewUsername(username);
     if (!v.ok) {
       setStatus(v.error);
       return;
@@ -47,7 +47,7 @@ export function Register() {
   const usernameStatus = useUsernameCheck(username);
 
   const canSubmit =
-    validateUsername(username).ok &&
+    validateNewUsername(username).ok &&
     validateEmail(email).ok &&
     isStrongPassword(password, { username, email }) &&
     password === confirm;

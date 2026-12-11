@@ -1,3 +1,4 @@
+import { looksLikeStaff, STAFF_NAME_ERROR } from "./impersonation";
 import { err, ok, type Result } from "./result";
 
 export const USERNAME_MIN = 3;
@@ -31,4 +32,12 @@ export function validateUsername(raw: string): Result<string> {
   }
   if (RESERVED.has(name)) return err("That username is reserved");
   return ok(name);
+}
+
+/** For a name being taken (sign-up, Google sign-up): the format rules plus no staff lookalikes. */
+export function validateNewUsername(raw: string): Result<string> {
+  const v = validateUsername(raw);
+  if (!v.ok) return v;
+  if (looksLikeStaff(v.value)) return err(STAFF_NAME_ERROR);
+  return v;
 }

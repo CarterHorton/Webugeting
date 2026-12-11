@@ -1,5 +1,7 @@
 import type { WeeklySnapshot } from "../../shared/leaderboard";
 import { formatCents } from "../../shared/money";
+import { defangLinks, reportReasonLabel } from "../../shared/reports";
+import type { ChatReport } from "../../shared/types";
 
 export interface EmailMessage {
   to: string;
@@ -85,5 +87,43 @@ export function googleOnlyResetEmail(to: string, username: string, loginUrl: str
   const line = "Your account doesn't have a password: you sign in with Google.";
   const text = `Hi @${username},\n\n${line} Use "Continue with Google" here:\n\n${loginUrl}\n\n${footer}`;
   const html = `<p>Hi @${escapeHtml(username)},</p><p>${escapeHtml(line)}</p><p><a href="${escapeHtml(loginUrl)}">Continue with Google</a></p><p style="color:#666;font-size:12px">${escapeHtml(footer)}</p>`;
+  return { to, subject, text, html };
+}
+
+/**
+ * Tells a moderator about a new report. Everything users wrote is escaped and its links
+ * defanged; the subject holds only our own words, so user text can't land in a header.
+ */
+export function reportEmail(to: string, report: ChatReport, adminUrl: string): EmailMessage {
+  const reason = reportReasonLabel(report.reason).toLowerCase();
+  const where = report.where.kind === "dm" ? "a direct message" : "a group chat";
+  const subject = `New report: ${reason} in ${where}`;
+  const place = report.where.kind === "group" ? `the group chat "${report.where.groupName}"` : "a direct message";
+  const intro = `@${report.reporter.username} reported a message from @${report.reported.username} in ${place}.`;
+  const message = defangLinks(report.message.text);
+  const details = report.details ? defangLinks(report.details) : "";
+  const text =
+    `${intro}
+
+Reason: ${reportReasonLabel(report.reason)}
+
+The message:
+${message}
+` +
+    (details ? `
+What they added:
+${details}
+` : "") +
+    `
+Review it in the admin dashboard: ${adminUrl}
+
+Links are written as hxxp and [.] so they can't be opened by accident. Don't visit them.`;
+  const block = (s: string) => `<blockquote style="white-space:pre-wrap;border-left:3px solid #ccc;margin:0;padding:4px 10px">${escapeHtml(s)}</blockquote>`;
+  const html =
+    `<p>${escapeHtml(intro)}</p><p><strong>Reason:</strong> ${escapeHtml(reportReasonLabel(report.reason))}</p>` +
+    `<p><strong>The message:</strong></p>${block(message)}` +
+    (details ? `<p><strong>What they added:</strong></p>${block(details)}` : "") +
+    `<p><a href="${escapeHtml(adminUrl)}">Review it in the admin dashboard</a></p>` +
+    `<p style="color:#666;font-size:12px">Links are written as hxxp and [.] so they can't be opened by accident. Don't visit them.</p>`;
   return { to, subject, text, html };
 }

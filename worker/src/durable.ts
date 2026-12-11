@@ -1,3 +1,4 @@
+import type { ChatReport } from "../../shared/types";
 import type { OnboardingStep } from "../../shared/onboarding";
 import type { Role } from "../../shared/roles";
 import type { AuditEntry } from "../../shared/types";
@@ -63,6 +64,13 @@ export class RegistryDO extends EncryptedDurableObject<RegistryService> {
   async listActiveGroups() { return capture(async () => (await this.service()).listActiveGroups()); }
   async listUsers(prefix: string, after: string | null, limit: number) { return capture(async () => (await this.service()).listUsers(prefix, after, limit)); }
   async setStaffRole(userId: string, role: Role) { return capture(async () => (await this.service()).setStaffRole(userId, role)); }
+  async staffRole(userId: string) { return capture(async () => (await this.service()).staffRole(userId)); }
+  async addReport(r: ChatReport, now: number) { return capture(async () => (await this.service()).addReport(r, now)); }
+  async listReports(which: "open" | "closed", limit: number) { return capture(async () => (await this.service()).listReports(which, limit)); }
+  async getReport(id: string) { return capture(async () => (await this.service()).getReport(id)); }
+  async resolveReport(id: string, status: "resolved" | "dismissed", by: { userId: string; username: string }, note: string, now: number) {
+    return capture(async () => (await this.service()).resolveReport(id, status, by, note, now));
+  }
   async listStaff() { return capture(async () => (await this.service()).listStaff()); }
   async claimOwner(userId: string) { return capture(async () => (await this.service()).claimOwner(userId)); }
   async audit(entry: AuditEntry) { return capture(async () => (await this.service()).audit(entry)); }
@@ -104,6 +112,7 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async sessionVersion() { return capture(async () => (await this.service()).sessionVersion()); }
   async isSessionValid(version: number) { return capture(async () => (await this.service()).isSessionValid(version)); }
   async liveConnectionTargets() { return capture(async () => (await this.service()).liveConnectionTargets()); }
+  async staffAlertContact() { return capture(async () => (await this.service()).staffAlertContact()); }
   async getNotificationEmail() { return capture(async () => (await this.service()).getNotificationEmail()); }
   async addEntry(e: PrivateEntry) { return capture(async () => (await this.service()).addEntry(e)); }
   async listEntries() { return capture(async () => (await this.service()).listEntries()); }
@@ -221,6 +230,7 @@ export class DirectChatDO extends EncryptedDurableObject<DirectChatService> {
   }
   async list(userId: string, before: number | null, limit: number) { return capture(async () => (await this.service()).list(userId, before, limit)); }
   async removeMessage(id: string) { return capture(async () => (await this.service()).removeMessage(id)); }
+  async getMessage(viewerId: string, id: string) { return capture(async () => (await this.service()).getMessage(viewerId, id)); }
   async send(from: Person, to: Person, text: string, now: number) {
     return capture(async () => {
       const msg = await (await this.service()).post(from, to, text, randomId(), now);
@@ -329,6 +339,7 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
   async listEntries(userId: string) { return capture(async () => (await this.service()).listEntries(userId)); }
   async snapshots(userId: string) { return capture(async () => (await this.service()).snapshots(userId)); }
   async tick(now: number) { return capture(async () => (await this.service()).tick(now)); }
+  async getMessage(userId: string, id: string) { return capture(async () => (await this.service()).getMessage(userId, id)); }
   async listMessages(userId: string, before: number | null, limit: number) {
     return capture(async () => (await this.service()).listMessages(userId, before, limit));
   }
