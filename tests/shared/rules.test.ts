@@ -72,6 +72,7 @@ describe("privacy", () => {
     categories: [{ categoryId: "reselling", totalCents: 12345 }],
     groups: [{ id: "g1", name: "Winter Hustle" }],
     recentNotes: [{ date: "2026-12-08", categoryId: "reselling", note: "sold a dresser", amountCents: 12345 }],
+    skills: ["Writing"],
     joinedAt: 1,
   };
 
@@ -83,6 +84,11 @@ describe("privacy", () => {
     const p = toPublicProfile(full, { ...DEFAULT_PRIVACY, showRecentNotes: true });
     expect(p.recentNotes).toEqual([{ date: "2026-12-08", categoryId: "reselling", note: "sold a dresser" }]);
     expect(p.totalCents).toBeUndefined();
+  });
+
+  it("shows skills only when that switch is on", () => {
+    expect(toPublicProfile(full, { ...DEFAULT_PRIVACY, showBio: true }).skills).toBeUndefined();
+    expect(toPublicProfile(full, { ...DEFAULT_PRIVACY, showSkills: true }).skills).toEqual(["Writing"]);
   });
 
   it("sanitizes untrusted settings", () => {

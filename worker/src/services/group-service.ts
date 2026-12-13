@@ -387,6 +387,13 @@ export class GroupService {
     return msg;
   }
 
+  /** One message plus the group's name, for a member reporting it. */
+  async getMessage(userId: string, id: string): Promise<{ message: ChatMessage; groupName: string }> {
+    const { meta } = await this.requireMember(userId);
+    for (const [, m] of await this.store.list<ChatMessage>({ prefix: "msg:" })) if (m.id === id) return { message: m, groupName: meta.name };
+    throw new AppError(404, "Message not found");
+  }
+
   /** Newest-last page of messages strictly older than `before` (a message sentAt). */
   async listMessages(userId: string, before: number | null, limit = 50): Promise<ChatMessage[]> {
     await this.requireMember(userId);

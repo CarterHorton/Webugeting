@@ -3,12 +3,13 @@ import { Link } from "react-router-dom";
 import { categoryLabel, DEFAULT_CATEGORIES, type Category } from "../../../shared/categories";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import { isEntryDateLocked, weekIdForDate } from "../../../shared/time";
-import type { GroupDetail, GroupSummary, PrivateEntry } from "../../../shared/types";
+import type { GroupDetail, GroupSummary, OnboardingView, PrivateEntry } from "../../../shared/types";
 import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 import { CategoryBars } from "../components/CategoryBars";
 import { InvitesCard } from "../components/InvitesCard";
+import { PersonalizeCard, WeeklyGoal } from "../components/OnboardingCards";
 import { useSocial } from "../lib/social";
 import { categoryBreakdown, localToday } from "../lib/stats";
 
@@ -18,6 +19,7 @@ export function Dashboard() {
   const [details, setDetails] = useState<GroupDetail[]>([]);
   const [entries, setEntries] = useState<PrivateEntry[]>([]);
   const [loadError, setLoadError] = useState("");
+  const [onboarding, setOnboarding] = useState<OnboardingView | null>(null);
   const { social, reload: reloadSocial } = useSocial();
 
   const load = useCallback(async () => {
@@ -33,6 +35,8 @@ export function Dashboard() {
 
   useEffect(() => {
     void load();
+    // Only for the goal ring and the personalize card; the dashboard works without it.
+    api<OnboardingView>("/me/onboarding").then(setOnboarding, () => {});
   }, [load]);
 
   const today = localToday();
@@ -56,8 +60,10 @@ export function Dashboard() {
     <>
       <h1>Hey @{me?.username}</h1>
       {loadError && <p className="error">{loadError}</p>}
+      {me && <PersonalizeCard me={me} view={onboarding} />}
       <InvitesCard social={social} onChange={reloadSocial} />
       <div className="stats-row">
+        {onboarding?.profile.weeklyGoalCents ? <WeeklyGoal goalCents={onboarding.profile.weeklyGoalCents} weekCents={weekTotal} /> : null}
         <div className="stat">
           <span className="stat-value">{formatCents(weekTotal)}</span>
           <span className="stat-label">This week</span>

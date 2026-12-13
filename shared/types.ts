@@ -1,3 +1,6 @@
+import type { Appearance } from "./appearance";
+import type { HustleProfile, HustleSuggestion, OnboardingStep } from "./onboarding";
+import type { ReportReason } from "./reports";
 import type { Role } from "./roles";
 import type { Category } from "./categories";
 import type { CategoryTotal, WeeklySnapshot } from "./leaderboard";
@@ -17,6 +20,24 @@ export interface Me {
   joinedAt: number;
   /** "user" for everyone but staff. Staff see the Admin dashboard. */
   role: Role;
+  appearance: Appearance;
+  onboarding: OnboardingSummary;
+}
+
+/** GET /api/me/onboarding, and what every onboarding write returns. */
+export type OnboardingView = OnboardingSummary & {
+  progress: { completed: OnboardingStep[]; skipped: OnboardingStep[] };
+  profile: HustleProfile;
+  appearance: Appearance;
+  privacy: PrivacySettings;
+  emailOptIn: boolean;
+  suggestions: HustleSuggestion[];
+};
+
+export interface OnboardingSummary {
+  /** new: just signed up. in-progress: some steps answered. done: finished or skipped. legacy: account predates onboarding. */
+  status: "new" | "in-progress" | "done" | "legacy";
+  nextStep: OnboardingStep | null;
 }
 
 export interface PrivateEntry {
@@ -159,10 +180,25 @@ export interface AuditEntry {
   at: number;
   actorId: string;
   actorUsername: string;
-  action: "bootstrap-owner" | "set-role" | "suspend" | "unsuspend" | "delete-user" | "review-dms" | "remove-dm";
+  action: "bootstrap-owner" | "set-role" | "suspend" | "unsuspend" | "delete-user" | "review-dms" | "remove-dm" | "close-report";
   targetId: string;
   targetUsername: string;
   /** e.g. the role change, or which conversation was opened. */
   detail?: string;
   reason?: string;
+}
+
+/** A chat message someone reported to the moderators (shared/reports.ts). Text is plain text: never render it as HTML. */
+export interface ChatReport {
+  id: string;
+  createdAt: number;
+  reason: ReportReason;
+  details: string;
+  reporter: { userId: string; username: string };
+  reported: { userId: string; username: string };
+  where: { kind: "dm" } | { kind: "group"; groupId: string; groupName: string };
+  /** A copy of the message as it was when reported, so removing it later doesn't erase the evidence. */
+  message: { id: string; text: string; sentAt: number };
+  status: "open" | "resolved" | "dismissed";
+  resolution?: { byUserId: string; byUsername: string; at: number; note: string };
 }

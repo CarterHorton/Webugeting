@@ -47,6 +47,15 @@ describe("UserService staff and suspension", () => {
   });
 });
 
+describe("display names", () => {
+  it("can't be made to look like staff", async () => {
+    const u = await user();
+    await expectAppError(u.updateProfile({ displayName: "WeBudgeting Support" }), 400);
+    await expectAppError(u.updateProfile({ displayName: "Alice ✓" }), 400);
+    expect((await u.updateProfile({ displayName: " Alice  A " })).displayName).toBe("Alice A");
+  });
+});
+
 describe("RegistryService staff, users and audit log", () => {
   it("the owner can be claimed exactly once", async () => {
     const r = new RegistryService((await makeStore()).store);
@@ -55,6 +64,13 @@ describe("RegistryService staff, users and audit log", () => {
     expect(await r.hasOwner()).toBe(true);
     await expectAppError(r.claimOwner("u2"), 409);
     expect(await r.listStaff()).toEqual([{ userId: "u1", role: "owner" }]);
+  });
+
+  it("answers anyone's role from the staff index", async () => {
+    const r = new RegistryService((await makeStore()).store);
+    await r.claimOwner("u1");
+    await r.setStaffRole("u2", "moderator");
+    expect([await r.staffRole("u1"), await r.staffRole("u2"), await r.staffRole("u3")]).toEqual(["owner", "moderator", "user"]);
   });
 
   it("keeps a staff index in step with roles", async () => {

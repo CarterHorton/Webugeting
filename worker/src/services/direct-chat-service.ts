@@ -45,6 +45,13 @@ export class DirectChatService {
     return msg;
   }
 
+  /** One message, for someone in the conversation (reporting it). */
+  async getMessage(viewerId: string, id: string): Promise<ChatMessage> {
+    if (!(await this.isParticipant(viewerId))) throw notFound("Message not found");
+    for (const [, m] of await this.store.list<ChatMessage>({ prefix: "msg:" })) if (m.id === id) return m;
+    throw notFound("Message not found");
+  }
+
   /** Moderation: removes one message and returns it (for the audit log). */
   async removeMessage(id: string): Promise<ChatMessage> {
     for (const [key, m] of await this.store.list<ChatMessage>({ prefix: "msg:" })) {

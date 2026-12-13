@@ -118,9 +118,9 @@ Right now it counts **only entries shared with at least one group**, anonymously
 > Answer:
 
 ### A10. App name and domain
-I used **"Hustle Board"** as a placeholder name (repo: Webugeting). The production origin is set to `https://webugeting.pages.dev` in `worker/wrangler.toml`. What's the real name and domain?
+The name is **WeBudgeting** (decided 2026-12-09, with the component kit). The production origin is still `https://webugeting.pages.dev` in `worker/wrangler.toml`. What's the real domain?
 
-> Answer:
+> Answer: Name: WeBudgeting. Domain: still open.
 
 ### A11. Account deletion, data export, moderation
 - **Account deletion: built** (Settings → Delete account). Decisions are in B20–B24 below.
@@ -148,6 +148,46 @@ You asked for a dashboard to "investigate direct messages for harassment or othe
 
 ### A14. Audit log vs. "delete all my data"
 The audit log keeps who did what to whom: usernames, the reason, and the first 200 characters of any message a moderator removed. It is **not** erased when an account is deleted, because enforcement records are usually kept (e.g. to show why someone was banned). That conflicts with A11's "completely remove all of their data". Options: keep it as is (and say so in the Privacy Policy), keep it for a fixed time (e.g. 1 year), or replace a deleted user's name with "deleted user" in old entries. Which?
+
+> Answer:
+
+
+### A15. Onboarding: who sees it, and how firmly?
+Built (docs/ONBOARDING.md, `/welcome`). My defaults:
+- **New accounts** go straight into the 6-step flow after sign-up, but every step has Skip and there's a "Skip setup" link.
+- **Existing accounts** ("legacy") are never forced; they get a dismissible "Personalize your account" card.
+Want existing users pushed into it once instead, or new users allowed to land on the dashboard first?
+
+> Answer:
+
+### A16. What should onboarding answers change beyond suggestions?
+Right now answers drive: the 3 suggested hustles, the weekly goal on the dashboard, skills on the profile (if shown), and the site's look. Ideas I didn't build yet; which do you want?
+- Pre-select the suggested category on the "log earnings" form.
+- Tips or starter guides per hustle (needs content written).
+- "Find people with similar skills" (would need skills to be searchable, which is a privacy trade-off).
+- Use the motivation answer to set the dashboard's tone (e.g. streaks for "build a habit", the leaderboard first for "compete").
+
+> Answer:
+
+
+### A17. Light theme and accent colors
+The kit is dark only, so I drew a **light theme in the same system** (Paper background, white cards, the deep Sea for buttons and links) and **five more accents** in the kit's deep + glow style (teal, green, purple, orange, pink), with Sea as the default. Keep all six, cut to fewer, or have the light theme and accents redrawn in the kit itself?
+
+> Answer:
+
+
+### A18. Who else is hidden or protected?
+Only the **owner** is hidden from username lookups (profile and friend requests); admins and moderators can still be found. Should admins be hidden too? Also, the staff-name check covers usernames and display names but not **group names** (someone could name a challenge "WeBudgeting Support"). Add it there too?
+
+> Answer:
+
+### A19. Moderating your own disputes
+A moderator can review and remove messages in a conversation **they're in** (for example one where they're being harassed). That's how it worked before; I kept it. Should their own cases go to another moderator instead? Related: reports about the **owner** can't be closed by anyone (nobody outranks them, and staff don't see reports about themselves).
+
+> Answer:
+
+### A20. Report emails
+Every moderator, admin and the owner gets an email for **every** report, whether or not they opted into emails. With many reports that's a lot of mail. Want a daily digest instead, an opt-out for staff, or only moderators (not admins/owner)? Also: staff can't yet remove a reported **group chat** message (only DMs), see A13.
 
 > Answer:
 
@@ -185,4 +225,11 @@ The audit log keeps who did what to whom: usernames, the reason, and the first 2
 | B27 | **Reasons and audit log:** suspending, lifting, deleting, opening a conversation, and removing a message all need a reason (10–500 characters). Every staff action is logged with who, what, when and why, including each time a conversation is opened. Only admins and the owner can read the log. | `registry-service.ts` |
 | B28 | **Suspension:** signs the person out everywhere (closing open chats) and blocks sign-in with "This account has been suspended"; their data is kept and nothing is shown to others. Lasts until lifted. | `user-service.ts` |
 | B29 | **Admin deletion** is the same full purge as deleting your own account (B20–B23). Non-staff who visit `/api/admin/*` get "Not found", and the Admin link only shows for staff. | `worker/src/app.ts` |
+| B34 | **Staff-lookalike names:** refused for new usernames and display names (not existing ones); normalized for lookalikes and leetspeak; short words like "mod" only as whole words so "modern_mom" is fine. The local demo owner is now `casey`. | `shared/impersonation.ts` |
+| B35 | **Report reasons:** harassment or bullying, phishing or a scam, pretending to be staff or someone else, threats or hate, spam, something else (needs a few words). DMs offer "also block". The reported person isn't told who reported them. | `shared/reports.ts` |
+| B36 | **Reported text** is kept exactly as written (evidence), treated as plain text everywhere, with links defanged in emails. | `shared/reports.ts`, `worker/src/email.ts` |
+| B30 | **Onboarding steps:** what brings you here; skills (up to 10 from a 25-skill catalog in 6 groups, plus 3 of your own); interests, hours a week and an optional weekly goal; 3 suggested hustles; appearance; privacy. Nothing asked that isn't used. | `shared/onboarding.ts` |
+| B31 | **Privacy step:** three presets with equal weight (Private, Show my hustle, Open book) plus Customize; **Private is preselected**. Skills get their own switch, off by default. | `shared/onboarding.ts` |
+| B32 | **Appearance** is saved on the account (so it follows you between devices): theme system/light/dark (default: follow the device), 6 accent colors, comfortable/compact, reduce motion. | `shared/appearance.ts` |
+| B33 | **Suggestions** score each category: an interest counts 3, a skill 2 (1 for a secondary fit). With no answers it suggests easy starters (odd jobs, reselling, delivery). Each suggestion says why. | `suggestHustles()` |
 | B24 | **Confirmation:** type your username; accounts with a password must also enter it (wrong guesses count toward the sign-in lockout). Google-only accounts confirm with the username alone. Want a fresh Google sign-in required too? | `account-deletion.ts`, `Settings.tsx` |

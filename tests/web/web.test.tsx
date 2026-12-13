@@ -16,6 +16,7 @@ import { AuthProvider } from "../../web/src/auth";
 import { DeleteAccount } from "../../web/src/pages/Settings";
 import { App } from "../../web/src/App";
 import { DEFAULT_PRIVACY } from "../../shared/privacy";
+import { DEFAULT_APPEARANCE } from "../../shared/appearance";
 
 afterEach(cleanup);
 
@@ -173,7 +174,7 @@ describe("deleting the account in the app", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("lands on the home page with a notice, not the sign-in page", async () => {
-    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user" };
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user", appearance: DEFAULT_APPEARANCE, onboarding: { status: "done", nextStep: null } };
     let deleted = false;
     vi.stubGlobal(
       "fetch",
@@ -205,7 +206,7 @@ describe("a session ended elsewhere", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("signs this screen out as soon as any request gets a 401", async () => {
-    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user" };
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user", appearance: DEFAULT_APPEARANCE, onboarding: { status: "done", nextStep: null } };
     let revoked = false;
     vi.stubGlobal(
       "fetch",
@@ -235,7 +236,7 @@ describe("log out of all devices", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("ends every session and goes to the sign-in page", async () => {
-    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user" };
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user", appearance: DEFAULT_APPEARANCE, onboarding: { status: "done", nextStep: null } };
     const calls: string[] = [];
     let out = false;
     vi.stubGlobal(
@@ -264,7 +265,7 @@ describe("log out of all devices", () => {
 describe("Admin dashboard", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const base: Me = { userId: "s1", username: "mod", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "moderator" };
+  const base: Me = { userId: "s1", username: "mod", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "moderator", appearance: DEFAULT_APPEARANCE, onboarding: { status: "done", nextStep: null } };
   const target = {
     user: { userId: "u2", username: "frank", email: null, role: "user", suspended: null, joinedAt: 0, hasPassword: true, hasGoogle: false, groupCount: 1, friendCount: 1, conversations: [{ userId: "u3", username: "grace", lastAt: 0 }] },
     can: { suspend: true, delete: false, reviewDms: true, grant: [] },

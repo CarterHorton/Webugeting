@@ -16,6 +16,8 @@ import { Register } from "./pages/Register";
 import { ResetPassword } from "./pages/ResetPassword";
 import { Settings } from "./pages/Settings";
 import { Admin } from "./pages/Admin";
+import { Onboarding } from "./pages/Onboarding";
+import { Wordmark } from "./components/Logo";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
@@ -25,14 +27,21 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Brand-new accounts start with the welcome flow; everyone else gets the dashboard. */
+function DashboardOrWelcome() {
+  const { me } = useAuth();
+  if (me?.onboarding.status === "new") return <Navigate to="/welcome" replace />;
+  return <Dashboard />;
+}
+
 export function App() {
   const { me, logout } = useAuth();
   const navigate = useNavigate();
   return (
     <>
       <header className="topbar">
-        <Link to="/" className="brand">
-          Hustle Board
+        <Link to="/" className="brand" aria-label="WeBudgeting home">
+          <Wordmark />
         </Link>
         <nav>
           {me ? (
@@ -73,7 +82,8 @@ export function App() {
           <Route path="/choose-username" element={<ChooseUsername />} />
           <Route path="/join/:code" element={<Join />} />
           <Route path="/u/:username" element={<Profile />} />
-          <Route path="/dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
+          <Route path="/dashboard" element={<RequireAuth><DashboardOrWelcome /></RequireAuth>} />
+          <Route path="/welcome" element={<RequireAuth><Onboarding /></RequireAuth>} />
           <Route path="/groups/new" element={<RequireAuth><CreateGroup /></RequireAuth>} />
           <Route path="/groups/:id" element={<RequireAuth><GroupPage /></RequireAuth>} />
           <Route path="/friends" element={<RequireAuth><Friends /></RequireAuth>} />

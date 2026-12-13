@@ -12,7 +12,7 @@ workers_dev = false
 APP_ORIGIN = "https://webugeting.pages.dev"
 ENVIRONMENT = "production"
 # Sender for reset and leaderboard emails. Needs mail.carterbhorton.com verified in Resend (docs/EMAIL.md).
-EMAIL_FROM = "Hustle Board <noreply@mail.carterbhorton.com>"
+EMAIL_FROM = "WeBudgeting <noreply@mail.carterbhorton.com>"
 
 # Secrets (set with `wrangler secret put <NAME> --config worker/wrangler.toml`):
 #   MASTER_KEY            32 random bytes, base64   (openssl rand -base64 32)

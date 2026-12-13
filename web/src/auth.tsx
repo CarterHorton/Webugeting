@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Me } from "../../shared/types";
 import { api, ApiError, SESSION_ENDED_EVENT } from "./api";
+import { applyAppearance } from "./lib/appearance";
 
 interface AuthState {
   me: Me | null;
@@ -30,6 +31,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // The signed-in account's look wins; signed out, the device keeps the last one used.
+  useEffect(() => {
+    if (me) applyAppearance(me.appearance);
+  }, [me]);
 
   useEffect(() => {
     const ended = () => setMe(null);

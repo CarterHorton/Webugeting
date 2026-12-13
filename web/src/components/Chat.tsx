@@ -4,6 +4,7 @@ import type { ChatMessage } from "../../../shared/types";
 import { CHAT_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { hideBlocked } from "../lib/social";
+import { ReportMessage, type ReportTarget } from "./ReportMessage";
 
 export interface ChatProps {
   /** REST path for history (GET, `?limit&before`) and sending (POST), e.g. `/groups/abc/messages`. */
@@ -20,6 +21,10 @@ export interface ChatProps {
   emptyText: string;
   /** People whose messages this viewer doesn't want to see (blocked users). */
   hiddenUserIds?: ReadonlySet<string>;
+  /** Where this chat is, so other people's messages can be reported. */
+  reportTarget?: ReportTarget;
+  /** Called after someone is blocked from the report form. */
+  onBlocked?: () => void;
 }
 
 /** Matches SIGNED_OUT_CLOSE in worker/src/durable.ts. */
@@ -29,7 +34,9 @@ const SIGNED_OUT_CLOSE = 4001;
  * Chat over a WebSocket to a Durable Object (wss:// = TLS in transit). History loads over
  * REST; new messages arrive live. Sending falls back to POST when the socket is down.
  */
-export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOnly, readOnlyText, label, placeholder, emptyText, hiddenUserIds }: ChatProps) {
+export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOnly, readOnlyText, label, placeholder, emptyText, hiddenUserIds, reportTarget, onBlocked }: ChatProps) {
+  const [reporting, setReporting] = useState<string | null>(null);
+  const [reported, setReported] = useState<ReadonlySet<string>>(new Set());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -143,6 +150,30 @@ export function Chat({ messagesPath, socketPath, sendViaSocket, myUserId, readOn
               </time>
             </div>
             <div className="msg-text">{m.text}</div>
+            {reportTarget && m.userId !== myUserId && (
+              <div className="msg-actions">
+                {reported.has(m.id) ? (
+                  <span className="muted small">Reported</span>
+                ) : (
+                  reporting !== m.id && (
+                    <button type="button" className="link small" onClick={() => setReporting(m.id)} aria-label={`Report message from @${m.username}`}>
+                      Report
+                    </button>
+                  )
+                )}
+              </div>
+            )}
+            {reportTarget && reporting === m.id && (
+              <ReportMessage
+                target={reportTarget}
+                message={m}
+                onBlocked={onBlocked}
+                onClose={(done) => {
+                  setReporting(null);
+                  if (done) setReported(new Set([...reported, m.id]));
+                }}
+              />
+            )}
           </div>
         ))}
         <div ref={bottom} />

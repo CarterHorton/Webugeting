@@ -10,7 +10,7 @@ import { relationTo, useSocial } from "../lib/social";
 export function Messages() {
   const { username } = useParams();
   const { me } = useAuth();
-  const { social } = useSocial();
+  const { social, reload: reloadSocial } = useSocial();
   const [inbox, setInbox] = useState<Conversation[] | null>(null);
   const [error, setError] = useState("");
 
@@ -68,6 +68,8 @@ export function Messages() {
             label={`Direct messages with @${username}`}
             placeholder={`Message @${username}…`}
             emptyText="No messages yet. Say hi!"
+            reportTarget={{ kind: "dm", peer: username }}
+            onBlocked={() => void reloadSocial()}
           />
         </div>
       ) : (

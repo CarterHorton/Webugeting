@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Me } from "../../../shared/types";
-import { validateUsername } from "../../../shared/username";
+import { validateNewUsername } from "../../../shared/username";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 import { useUsernameCheck } from "./Register";
@@ -44,7 +44,7 @@ export function ChooseUsername() {
           Email me the weekly leaderboard results
         </label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" disabled={!validateUsername(username).ok}>Finish sign-up</button>
+        <button type="submit" disabled={!validateNewUsername(username).ok}>Finish sign-up</button>
       </form>
     </section>
   );
