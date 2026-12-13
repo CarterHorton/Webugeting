@@ -9,7 +9,7 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = false
 
 [vars]
-APP_ORIGIN = "https://webugeting.pages.dev"
+APP_ORIGIN = "https://cachedout.carterbhorton.com"
 ENVIRONMENT = "production"
 # Sender for reset and leaderboard emails. Needs mail.carterbhorton.com verified in Resend (docs/EMAIL.md).
 EMAIL_FROM = "WeBudgeting <noreply@mail.carterbhorton.com>"
