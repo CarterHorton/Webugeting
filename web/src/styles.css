@@ -1,5 +1,5 @@
 /*
- * WeBudgeting design tokens, from the component kit (Design artifact "WeBudgeting Component Kit").
+ * CachedOut design tokens, from the component kit.
  * Dark is the kit as drawn; light is the same system on Paper. The account's appearance
  * (shared/appearance.ts) sets data-theme, data-accent, data-density and data-motion on <html>.
  *   --primary   filled buttons, selected states (kit "Sea")

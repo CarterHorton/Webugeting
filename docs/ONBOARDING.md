@@ -3,7 +3,7 @@
 Goal: a new account should feel like *theirs* within a minute: it knows why they're here, what
 they're good at and what they want to try, it looks the way they like, and it shows only what
 they chose to share. Built end to end: the screens are at `/welcome` (`web/src/pages/Onboarding.tsx`),
-drawn from the WeBudgeting component kit. Locally, `npm run seed` creates **riley**, a brand-new
+drawn from the CachedOut component kit. Locally, `npm run seed` creates **riley**, a brand-new
 account, so signing in as riley starts the flow.
 
 Screens, mapped to the kit: choice cards (motivation, privacy presets), filter chips (skills,
