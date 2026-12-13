@@ -14,7 +14,7 @@ const ANYWHERE = [
   "admin", "moderator", "moderation", "sysop", "superuser", "webmaster", "hostmaster", "postmaster",
   "support", "helpdesk", "servicedesk", "customerservice", "customercare", "official", "security",
   "trustandsafety", "trustsafety", "safetyteam", "verified", "noreply", "donotreply", "founder",
-  "webudgeting", "webudget", "staffteam", "staffmember", "modteam", "theowner", "siteowner", "appowner",
+  "webudgeting", "webudget", "cachedout", "staffteam", "staffmember", "modteam", "theowner", "siteowner", "appowner",
 ];
 
 /** Refused as a whole word (between underscores, spaces or the ends): too common inside ordinary words. */
