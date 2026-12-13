@@ -193,6 +193,11 @@ Every moderator, admin and the owner gets an email for **every** report, whether
 
 ---
 
+### A21. Streaks
+The homepage brief listed "goals and streaks", but the app has **weekly goals only**: no streaks. The homepage says "Weekly goals" so it doesn't promise anything unbuilt. Do you want streaks? If so, a streak of what: days with an entry, weeks that hit the goal, or weeks in a group's top 3?
+
+> Answer:
+
 ## Part B: Small decisions I made (change any you like)
 
 | # | Decision | Where |
@@ -233,3 +238,4 @@ Every moderator, admin and the owner gets an email for **every** report, whether
 | B32 | **Appearance** is saved on the account (so it follows you between devices): theme system/light/dark (default: follow the device), 6 accent colors, comfortable/compact, reduce motion. | `shared/appearance.ts` |
 | B33 | **Suggestions** score each category: an interest counts 3, a skill 2 (1 for a secondary fit). With no answers it suggests easy starters (odd jobs, reselling, delivery). Each suggestion says why. | `suggestHustles()` |
 | B24 | **Confirmation:** type your username; accounts with a password must also enter it (wrong guesses count toward the sign-in lockout). Google-only accounts confirm with the username alone. Want a fresh Google sign-in required too? | `account-deletion.ts`, `Settings.tsx` |
+| B37 | **Homepage:** `/` is a public page for signed-out visitors; signed-in people go straight to `/dashboard`. The global top 5 hustles card moved from the old home page to the dashboard. The homepage's only numbers are in the race, which is labeled as an example group. | `web/src/pages/Home.tsx` |

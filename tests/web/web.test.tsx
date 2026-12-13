@@ -313,3 +313,49 @@ describe("Admin dashboard", () => {
     expect(open.disabled).toBe(false);
   });
 });
+
+describe("the homepage", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function renderHome(me: Me | null) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/me") return me ? reply(me) : reply({ error: "Please sign in" }, 401);
+        if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
+        if (url === "/api/me/onboarding") return reply({ error: "nope" }, 404);
+        if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [] });
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("shows signed-out visitors the public page, with sign up and log in going to the real routes", async () => {
+    renderHome(null);
+    expect(await screen.findByRole("heading", { level: 1, name: "Out-earn your friends, one hustle at a time." })).toBeTruthy();
+    const signUps = screen.getAllByRole("link", { name: "Sign up" });
+    expect(signUps).toHaveLength(2);
+    for (const a of signUps) expect(a.getAttribute("href")).toBe("/register");
+    expect(screen.getByRole("link", { name: "Log in" }).getAttribute("href")).toBe("/login");
+    expect(screen.getByRole("figure", { name: /example group/i })).toBeTruthy();
+    for (const h of ["The name", "How it works", "What you get", "Saving money alone is boring. Racing your friends isn't.", "Somebody's winning this week. Might as well be you."]) {
+      expect(screen.getByRole("heading", { name: h })).toBeTruthy();
+    }
+  });
+
+  it("sends signed-in people to their dashboard", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user", appearance: DEFAULT_APPEARANCE, onboarding: { status: "done", nextStep: null } };
+    renderHome(me);
+    expect(await screen.findByRole("heading", { name: "Hey @alice" })).toBeTruthy();
+    expect(screen.queryByText("Out-earn your friends, one hustle at a time.")).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Top 5 most profitable side hustles" })).toBeTruthy();
+  });
+});

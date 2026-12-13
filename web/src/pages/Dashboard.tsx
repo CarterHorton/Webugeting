@@ -8,6 +8,7 @@ import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 import { CategoryBars } from "../components/CategoryBars";
+import { GlobalTopHustles } from "../components/GlobalTopHustles";
 import { InvitesCard } from "../components/InvitesCard";
 import { PersonalizeCard, WeeklyGoal } from "../components/OnboardingCards";
 import { useSocial } from "../lib/social";
@@ -108,6 +109,8 @@ export function Dashboard() {
         <h2>Where your money comes from</h2>
         <CategoryBars data={categoryBreakdown(entries)} custom={allCustom} />
       </section>
+
+      <GlobalTopHustles />
 
       <section className="card">
         <h2>Your entries</h2>
