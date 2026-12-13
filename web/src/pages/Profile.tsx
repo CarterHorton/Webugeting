@@ -35,7 +35,7 @@ export function Profile() {
         {p.totalCents !== undefined && (
           <div className="stat">
             <span className="stat-value">{formatCents(p.totalCents)}</span>
-            <span className="stat-label">Earned on WeBudgeting</span>
+            <span className="stat-label">Earned on CachedOut</span>
           </div>
         )}
         {me && !isMe && <FriendActions username={p.username} />}

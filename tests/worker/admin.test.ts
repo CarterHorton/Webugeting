@@ -50,7 +50,7 @@ describe("UserService staff and suspension", () => {
 describe("display names", () => {
   it("can't be made to look like staff", async () => {
     const u = await user();
-    await expectAppError(u.updateProfile({ displayName: "WeBudgeting Support" }), 400);
+    await expectAppError(u.updateProfile({ displayName: "CachedOut Support" }), 400);
     await expectAppError(u.updateProfile({ displayName: "Alice ✓" }), 400);
     expect((await u.updateProfile({ displayName: " Alice  A " })).displayName).toBe("Alice A");
   });

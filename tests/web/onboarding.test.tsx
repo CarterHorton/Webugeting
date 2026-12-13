@@ -119,9 +119,9 @@ describe("onboarding screens", () => {
   it("older accounts get a dismissible personalize card instead of the flow", async () => {
     fakeServer("legacy");
     renderAt("/dashboard");
-    expect(await screen.findByRole("heading", { name: "Personalize WeBudgeting" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Personalize CachedOut" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    expect(screen.queryByRole("heading", { name: "Personalize WeBudgeting" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Personalize CachedOut" })).toBeNull();
     expect(localStorage.getItem("wb-personalize-dismissed:u1")).toBe("1");
   });
 });

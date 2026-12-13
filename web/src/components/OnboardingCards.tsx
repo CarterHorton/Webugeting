@@ -32,7 +32,7 @@ export function PersonalizeCard({ me, view }: { me: Me; view: OnboardingView | n
   return (
     <section className="card tint personalize" aria-labelledby="personalize-title">
       <div className="grow">
-        <h2 id="personalize-title">{status === "in-progress" ? "Finish setting up" : "Personalize WeBudgeting"}</h2>
+        <h2 id="personalize-title">{status === "in-progress" ? "Finish setting up" : "Personalize CachedOut"}</h2>
         <p className="small">
           {status === "in-progress"
             ? `${done} of ${ONBOARDING_STEPS.length} steps done. Pick up where you left off.`

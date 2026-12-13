@@ -2,7 +2,7 @@ import { err, ok, type Result } from "./result";
 import { DISPLAY_NAME_MAX } from "./validation";
 
 /**
- * Names that make someone look like they run WeBudgeting ("admin", "Support", "4dm1n") are
+ * Names that make someone look like they run CachedOut ("admin", "Support", "4dm1n") are
  * refused for new usernames and display names, so nobody can pose as staff to phish or
  * extort people. Built like common reserved-name lists (GitHub, cPanel, Discourse), with
  * normalization for lookalike spellings. Existing accounts keep their names; only new
@@ -57,7 +57,7 @@ export function looksLikeStaff(raw: string): boolean {
   return false;
 }
 
-export const STAFF_NAME_ERROR = "Names that look like WeBudgeting staff (like \"admin\" or \"support\") aren't allowed, so nobody can pretend to be in charge";
+export const STAFF_NAME_ERROR = "Names that look like CachedOut staff (like \"admin\" or \"support\") aren't allowed, so nobody can pretend to be in charge";
 
 export function validateDisplayName(raw: unknown): Result<string> {
   if (typeof raw !== "string") return err("Invalid display name");
