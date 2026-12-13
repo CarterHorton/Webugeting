@@ -90,7 +90,7 @@ describe("onboarding screens", () => {
     await screen.findByRole("heading", { name: /what are you good at/i });
     const writing = screen.getByRole("button", { name: "Writing" });
     fireEvent.click(writing);
-    expect(screen.getByRole("button", { name: "✓ Writing" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Writing" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findByRole("heading", { name: /what would you like to try/i });
     expect(calls).toContain("POST /api/me/onboarding/motivation/skip {}");
