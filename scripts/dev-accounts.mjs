@@ -1,10 +1,12 @@
-// The local "owner" demo account, shared by `npm run seed` and the smoke test.
+// The local owner demo account, shared by `npm run seed` and the smoke test.
 // LOCAL TEST ACCOUNTS ONLY: they exist only in your local wrangler storage (.wrangler/).
 import { readDevVar } from "./setup-dev.mjs";
 
 /** Password for every local demo account. Never reuse it anywhere real. */
 export const DEMO_PASSWORD = "Demo-Hustle-Board-2026!";
-export const OWNER_USERNAME = "owner";
+export const OWNER_USERNAME = "casey";
+/** Databases seeded before names like "owner" were refused still have this owner account. */
+const LEGACY_OWNER_USERNAME = "owner";
 
 /**
  * Signs in as the local owner account, creating it and claiming the owner role with the
@@ -29,7 +31,12 @@ export async function ensureOwner(base, origin) {
     return { status: r.status, data };
   };
 
-  let r = await call("/auth/register", { username: OWNER_USERNAME, email: `${OWNER_USERNAME}@example.test`, password: DEMO_PASSWORD });
+  // An older local database already has an owner under the old name: use it.
+  let r = await call("/auth/login", { identifier: LEGACY_OWNER_USERNAME, password: DEMO_PASSWORD });
+  if (r.status === 200 && (await call("/me")).data?.role === "owner") return cookie;
+  cookie = "";
+
+  r = await call("/auth/register", { username: OWNER_USERNAME, email: `${OWNER_USERNAME}@example.test`, password: DEMO_PASSWORD });
   if (r.status !== 201) r = await call("/auth/login", { identifier: OWNER_USERNAME, password: DEMO_PASSWORD });
   if (r.status !== 200 && r.status !== 201) throw new Error(`Couldn't sign in as @${OWNER_USERNAME} (${r.status}): ${JSON.stringify(r.data)}`);
   if ((await call("/me")).data?.role === "owner") return cookie;

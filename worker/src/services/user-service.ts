@@ -1,3 +1,4 @@
+import { validateDisplayName } from "../../../shared/impersonation";
 import { DEFAULT_APPEARANCE, validateAppearance, type Appearance } from "../../../shared/appearance";
 import {
   EMPTY_HUSTLE_PROFILE,
@@ -17,7 +18,7 @@ import { sumByCategory, topCategories } from "../../../shared/leaderboard";
 import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
 import { isEntryDateLocked } from "../../../shared/time";
 import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEntry, Suspension } from "../../../shared/types";
-import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
+import { BIO_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 import { INITIAL_LOGIN_STATE, isLocked, nextLoginState, type LoginState } from "./lockout";
@@ -208,10 +209,9 @@ export class UserService {
   async updateProfile(patch: ProfilePatch): Promise<Me> {
     const r = await this.record();
     if (patch.displayName !== undefined) {
-      if (typeof patch.displayName !== "string") throw badRequest("Invalid display name");
-      const v = patch.displayName.trim();
-      if (v.length > DISPLAY_NAME_MAX) throw badRequest(`Display name is limited to ${DISPLAY_NAME_MAX} characters`);
-      r.displayName = v;
+      const v = validateDisplayName(patch.displayName);
+      if (!v.ok) throw badRequest(v.error);
+      r.displayName = v.value;
     }
     if (patch.bio !== undefined) {
       if (typeof patch.bio !== "string") throw badRequest("Invalid bio");
@@ -366,6 +366,12 @@ export class UserService {
 
   async getUsername(): Promise<string> {
     return (await this.record()).username;
+  }
+
+  /** Where to send staff alerts (new reports). Staff get these whatever their newsletter choice. */
+  async staffAlertContact(): Promise<{ email: string; username: string; role: Role }> {
+    const r = await this.record();
+    return { email: r.email, username: r.username, role: r.role ?? "user" };
   }
 
   /** Email for notifications, only if the user opted in. */

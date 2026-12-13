@@ -25,7 +25,7 @@ export function GroupPage() {
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [entries, setEntries] = useState<GroupEntry[]>([]);
   const [error, setError] = useState("");
-  const { social } = useSocial();
+  const { social, reload: reloadSocial } = useSocial();
   const blockedIds = useMemo(() => new Set(social?.blocked.map((p) => p.userId)), [social]);
 
   useEffect(() => {
@@ -74,6 +74,8 @@ export function GroupPage() {
           placeholder="Message the group…"
           emptyText="No messages yet. Share an idea or cheer someone on!"
           hiddenUserIds={blockedIds}
+          reportTarget={{ kind: "group", groupId: group.id }}
+          onBlocked={() => void reloadSocial()}
         />
       )}
       {tab === "members" && <MembersTab group={group} setGroup={setGroup} myId={me.userId} hasEntries={entries.length > 0} />}
