@@ -43,7 +43,7 @@ PCI-DSS is out of scope: there are no card or bank connections. The app still st
 - Known gap: review isn't limited to reported conversations (QUESTIONS.md A13). The audit log outlives account deletion (A14).
 
 ## Impersonation and phishing
-- New usernames and display names can't look like staff (`shared/impersonation.ts`): words like admin, moderator, support, security, official, verified and webudgeting are refused anywhere in a name; short ones (mod, root, staff, owner, help, info, system, ceo) as whole words. Names are normalized first (case, accents, Cyrillic/Greek lookalikes, leetspeak such as 4dm1n, doubled letters). Display names also can't contain check marks or trademark symbols (fake badges). Existing names are kept.
+- New usernames and display names can't look like staff (`shared/impersonation.ts`): words like admin, moderator, support, security, official, verified, webudgeting and cachedout are refused anywhere in a name; short ones (mod, root, staff, owner, help, info, system, ceo) as whole words. Names are normalized first (case, accents, Cyrillic/Greek lookalikes, leetspeak such as 4dm1n, doubled letters). Display names also can't contain check marks or trademark symbols (fake badges). Existing names are kept.
 
 ## Chat reports
 - Anyone can report a message from someone else in a DM or group chat they're in (`POST /api/reports`), with a reason. The server copies the message itself, so a report can't misquote anyone. One report per person per message; 10 reports an hour per person.

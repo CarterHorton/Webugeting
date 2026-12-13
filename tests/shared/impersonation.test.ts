@@ -9,6 +9,16 @@ describe("names that look like staff", () => {
     }
   });
 
+  it("blocks the app's own name, CachedOut, in any spelling", () => {
+    for (const n of ["cachedout", "cached_out", "cachedout_help", "the_cachedout_team", "C4ch3dOut", "CachedOutHQ"]) {
+      expect(looksLikeStaff(n), n).toBe(true);
+    }
+    expect(validateDisplayName("Cached Out").ok).toBe(false);
+    expect(validateDisplayName("CachedOut Team").ok).toBe(false);
+    expect(validateNewUsername("cachedout_official").ok).toBe(false);
+    expect(looksLikeStaff("cashed_out_mike")).toBe(false);
+  });
+
   it("blocks short role words when they stand alone", () => {
     for (const n of ["root", "mod", "mod_jane", "jane_mods", "staff", "owner", "the_owner", "help", "info", "system", "ceo", "billing", "abuse"]) {
       expect(looksLikeStaff(n), n).toBe(true);
