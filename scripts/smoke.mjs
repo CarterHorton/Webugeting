@@ -308,7 +308,7 @@ r = await anon("/auth/register", { body: { username: `adm1n${s}`, email: `adm1n$
 check("usernames that look like staff are refused", r.status === 400 && /staff/.test(r.data?.error ?? ""), JSON.stringify(r.data));
 r = await anon(`/auth/username-available?username=support_${s}`);
 check("availability check refuses staff lookalikes too", r.data?.available === false);
-r = await o("/me", { method: "PATCH", body: { displayName: "WeBudgeting Support" } });
+r = await o("/me", { method: "PATCH", body: { displayName: "CachedOut Support" } });
 check("display names that look like staff are refused", r.status === 400, JSON.stringify(r.data));
 
 // ----- admin dashboard -----

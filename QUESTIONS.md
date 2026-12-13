@@ -118,9 +118,9 @@ Right now it counts **only entries shared with at least one group**, anonymously
 > Answer:
 
 ### A10. App name and domain
-The name is **WeBudgeting** (decided 2026-12-09, with the component kit). The production origin is still `https://webugeting.pages.dev` in `worker/wrangler.toml`. What's the real domain?
+The name was **WeBudgeting** (decided 2026-12-09, with the component kit); it is now **CachedOut**. The production origin was `https://webugeting.pages.dev` in `worker/wrangler.toml`. What's the real domain?
 
-> Answer: Name: WeBudgeting. Domain: still open.
+> Answer: Name: CachedOut (2026-12-13, replacing WeBudgeting). Domain: `https://cachedout.carterbhorton.com` (2026-12-13), now `APP_ORIGIN`.
 
 ### A11. Account deletion, data export, moderation
 - **Account deletion: built** (Settings → Delete account). Decisions are in B20–B24 below.
@@ -177,7 +177,7 @@ The kit is dark only, so I drew a **light theme in the same system** (Paper back
 
 
 ### A18. Who else is hidden or protected?
-Only the **owner** is hidden from username lookups (profile and friend requests); admins and moderators can still be found. Should admins be hidden too? Also, the staff-name check covers usernames and display names but not **group names** (someone could name a challenge "WeBudgeting Support"). Add it there too?
+Only the **owner** is hidden from username lookups (profile and friend requests); admins and moderators can still be found. Should admins be hidden too? Also, the staff-name check covers usernames and display names but not **group names** (someone could name a challenge "CachedOut Support"). Add it there too?
 
 > Answer:
 

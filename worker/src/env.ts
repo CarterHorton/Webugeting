@@ -11,7 +11,7 @@ export interface Env {
   MASTER_KEY: string;
   /** >= 32 chars. Signs session cookies. Secret. */
   SESSION_SECRET: string;
-  /** Public origin of the site, e.g. https://webugeting.pages.dev (no trailing slash). */
+  /** Public origin of the site, e.g. https://cachedout.carterbhorton.com (no trailing slash). */
   APP_ORIGIN: string;
 
   GOOGLE_CLIENT_ID?: string;

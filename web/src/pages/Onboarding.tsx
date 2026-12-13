@@ -218,7 +218,7 @@ function Chip(props: { on: boolean; disabled?: boolean; onClick: () => void; chi
 function MotivationStep(p: StepProps) {
   const [motivation, setMotivation] = useState(p.view.profile.motivation);
   return (
-    <StepCard {...p} title="What brings you to WeBudgeting?" intro="Pick the one that fits best. It shapes what we suggest." canSave={motivation !== null} body={() => ({ motivation })}>
+    <StepCard {...p} title="What brings you to CachedOut?" intro="Pick the one that fits best. It shapes what we suggest." canSave={motivation !== null} body={() => ({ motivation })}>
       <fieldset className="choices">
         <legend className="sr-only">What brings you here</legend>
         {MOTIVATIONS.map((m) => (

@@ -40,7 +40,7 @@ export function App() {
   return (
     <>
       <header className="topbar">
-        <Link to="/" className="brand" aria-label="WeBudgeting home">
+        <Link to="/" className="brand" aria-label="CachedOut home">
           <Wordmark />
         </Link>
         <nav>

@@ -36,7 +36,7 @@ describe("names that look like staff", () => {
   });
 
   it("display names get the same check, plus no fake verification marks", () => {
-    expect(validateDisplayName("WeBudgeting Support").ok).toBe(false);
+    expect(validateDisplayName("CachedOut Support").ok).toBe(false);
     expect(validateDisplayName("Admin Team").ok).toBe(false);
     expect(validateDisplayName("M0D Jane").ok).toBe(false);
     expect(validateDisplayName("Jane ✓").ok).toBe(false);
