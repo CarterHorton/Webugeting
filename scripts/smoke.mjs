@@ -216,6 +216,38 @@ const dmLive = await new Promise((resolve) => {
 });
 check("DM arrives live over websocket", dmLive.includes("live dm"), dmLive);
 
+// ----- budget challenge -----
+r = await a("/groups", {
+  body: { type: "budget", name: "Smoke Budget", startDate: today, duration: { amount: 2, unit: "weeks" }, budget: { whatCounts: "non-essentials", mode: "personal", period: "week", amountCents: 7000 } },
+});
+check("create budget challenge", r.status === 201 && r.data?.type === "budget", JSON.stringify(r.data));
+const bgid = r.data?.id;
+const bcode = (await a(`/groups/${bgid}`)).data?.inviteCode;
+r = await anon(`/invites/${bcode}`);
+check("budget invite preview shows the rules", r.data?.type === "budget" && r.data?.budgetRules?.mode === "personal", JSON.stringify(r.data));
+r = await b(`/invites/${bcode}/join`, { body: {} });
+check("joining needs your own budget", r.status === 400);
+r = await b(`/invites/${bcode}/join`, { body: { budgetCents: 5000 } });
+check("bob joins with his budget", r.status === 200);
+r = await b("/me/spending/entries", { body: { amountCents: 650, categoryId: "coffee", date: today, note: "boba run", shared: true } });
+check("log counting spending", r.status === 201, JSON.stringify(r.data));
+await b("/me/spending/entries", { body: { amountCents: 4321, categoryId: "groceries", date: today, note: "secret groceries", shared: true } });
+r = await a(`/groups/${bgid}/spending`);
+const bobDay = r.data?.days?.find((x) => x.userId === bobId);
+check("counting spending reaches the budget challenge", bobDay?.cents?.coffee === 650 && bobDay.logged === true, JSON.stringify(r.data));
+check("essentials and their notes never reach it", !JSON.stringify(r.data).includes("groceries") && !JSON.stringify(r.data).includes("4321"));
+check("shared entry in the feed", r.data?.feed?.[0]?.note === "boba run", JSON.stringify(r.data?.feed));
+r = await a(`/groups/${bgid}`);
+check("budgets visible to the group", r.data?.budgetView?.budgets?.[bobId] === 5000 && r.data?.budgetView?.rulesLocked === true, JSON.stringify(r.data?.budgetView));
+r = await a(`/groups/${bgid}/budget`, { method: "PATCH", body: { whatCounts: "everything" } });
+check("what counts locks at the first spending", r.status === 400);
+r = await a(`/groups/${bgid}/subcategories`, { body: { label: "Boba", parentId: "coffee" } });
+check("owner adds a group subcategory", r.status === 201 && r.data?.id === "g-boba");
+r = await b(`/groups/${bgid}/subcategories`, { body: { label: "Tea", parentId: "coffee" } });
+check("members can't add group subcategories", r.status === 403);
+r = await a("/me/entries", { body: { amountCents: 100, categoryId: "delivery", date: today, groupIds: [bgid] } });
+check("budget challenge refuses earnings entries", r.status === 400);
+
 const cron = await fetch(`${BASE}/__scheduled?cron=0+9+*+*+*`);
 check("cron trigger (needs --test-scheduled)", cron.ok);
 r = await anon("/global/top-categories");
