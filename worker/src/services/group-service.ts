@@ -1,9 +1,9 @@
-import type { BudgetRules, NewBudgetRules } from "../../../shared/budget-group";
+import type { BudgetPushTarget, BudgetRules, NewBudgetRules } from "../../../shared/budget-group";
 import { validateCustomCategory, type Category } from "../../../shared/categories";
 import { challengeTypeOf, type ChallengeType } from "../../../shared/challenge";
 import { buildWeeklySnapshot, metricFor, removeFromSnapshot, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { addDays, isEntryDateLocked, latestPublishableWeek, toIsoDate, weekIdForDate } from "../../../shared/time";
-import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupStatus, GroupSummary } from "../../../shared/types";
+import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupSpendingData, GroupStatus, GroupSummary } from "../../../shared/types";
 import { GROUP_MAX_MEMBERS, slidingWindow, validateChatText, validateEntryInput } from "../../../shared/validation";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
@@ -266,6 +266,26 @@ export class GroupService {
     if (meta.ownerId !== userId) throw forbidden("Only the group owner can add subcategories");
     if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
     return this.budget.addSubcategory(meta, raw);
+  }
+
+  /** For the Worker before it sends this member's spending (services/budget-sync.ts). Null when the group takes none. */
+  async budgetPushTarget(userId: string, now: number): Promise<BudgetPushTarget | null> {
+    const { meta, me } = await this.requireMember(userId);
+    return this.budget.pushTarget(meta, me, groupStatus(meta, now) === "archived");
+  }
+
+  /** A member's days, already filtered by the Worker; re-checked here. */
+  async receiveBudgetDays(userId: string, days: unknown, now: number): Promise<{ stored: string[] }> {
+    const { meta, me } = await this.requireMember(userId);
+    if (groupStatus(meta, now) === "archived") return { stored: [] };
+    return this.budget.receiveDays(meta, me, days, now);
+  }
+
+  /** Members' days and shared entries, for the live board and the feed. */
+  async spending(userId: string): Promise<GroupSpendingData> {
+    const { meta, members } = await this.requireMember(userId);
+    if (!meta.budget) throw badRequest("Only budget challenges have spending");
+    return this.budget.spending(members);
   }
 
   /** A member's own budget, in personal mode, until the challenge starts. */

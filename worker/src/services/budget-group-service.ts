@@ -2,13 +2,17 @@ import {
   applyBudgetRulesPatch,
   BUDGETS_LOCKED,
   validateBudgetAmount,
+  isEmptySpendingDay,
+  validateGroupSpendingDay,
   validateGroupSubcategory,
+  type BudgetPushTarget,
   type BudgetRules,
+  type GroupSpendingDay,
   type GroupSubcategory,
   type NewBudgetRules,
 } from "../../../shared/budget-group";
-import { toIsoDate } from "../../../shared/time";
-import type { BudgetGroupView, GroupMember } from "../../../shared/types";
+import { addDays, FUTURE_ENTRY_GRACE_DAYS, isEntryDateLocked, isValidIsoDate, toIsoDate } from "../../../shared/time";
+import type { BudgetGroupView, GroupMember, GroupSpendingData } from "../../../shared/types";
 import { badRequest } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 import type { GroupMeta } from "./group-service";
@@ -21,6 +25,8 @@ import type { GroupMeta } from "./group-service";
  * - `meta.budget`, `meta.budgetDataAt`  the rules, and when the first spending data arrived (in the group's meta record)
  * - `budgets`                           personal mode: userId → that member's budget amount in cents
  * - `subcats`                           group subcategories (one list)
+ * - `bday:<userId>:<date>`              one member's day as this group sees it (`GroupSpendingDay`):
+ *                                       counting totals, logged / check-in, and their shared entries
  */
 export class BudgetGroupService {
   constructor(private readonly store: EncryptedStore) {}
@@ -86,6 +92,76 @@ export class BudgetGroupService {
     await this.saveJoinBudget(userId, v.value);
   }
 
+  // ----- spending (sent by the Worker, services/budget-sync.ts) -----
+
+  /** What the Worker needs to filter a member's spending for this group; null once it takes none. */
+  async pushTarget(meta: GroupMeta, member: GroupMember, archived: boolean): Promise<BudgetPushTarget | null> {
+    if (!meta.budget || archived) return null;
+    return {
+      groupId: meta.id,
+      rules: { whatCounts: meta.budget.whatCounts, categoryIds: meta.budget.categoryIds },
+      subcategories: await this.subcategories(),
+      startDate: meta.startDate,
+      endDate: meta.endDate,
+      joinDate: toIsoDate(member.joinedAt),
+    };
+  }
+
+  /**
+   * Stores whole days for one member, replacing what was there (an empty day deletes it).
+   * Every day is re-checked against what this group counts. Days outside the challenge,
+   * before the member joined, too far ahead, or in a week already published are skipped,
+   * so a late push (a recurring entry catching up) can never change a published result.
+   * The first non-empty day locks what counts.
+   */
+  async receiveDays(meta: GroupMeta, member: GroupMember, raw: unknown, now: number): Promise<{ stored: string[] }> {
+    if (!meta.budget) throw badRequest("Only budget challenges take spending");
+    if (!Array.isArray(raw) || raw.length > 400) throw badRequest("Invalid days");
+    const subs = await this.subcategories();
+    const days: GroupSpendingDay[] = [];
+    for (const d of raw) {
+      const v = validateGroupSpendingDay(d, meta.budget, subs);
+      if (!v.ok) throw badRequest(v.error);
+      days.push(v.value);
+    }
+    const joinDate = toIsoDate(member.joinedAt);
+    const latest = addDays(toIsoDate(now), FUTURE_ENTRY_GRACE_DAYS);
+    const published = meta.lastPublishedWeek ? addDays(meta.lastPublishedWeek, 6) : "";
+    const stored: string[] = [];
+    let first = false;
+    for (const day of days) {
+      const d = day.date;
+      if (!isValidIsoDate(d) || d < meta.startDate || d >= meta.endDate || d < joinDate || d > latest) continue;
+      if (isEntryDateLocked(d, now) || d <= published) continue;
+      const key = dayKey(member.userId, d);
+      if (isEmptySpendingDay(day)) await this.store.delete(key);
+      else {
+        await this.store.put(key, day);
+        first ||= meta.budgetDataAt === undefined;
+      }
+      stored.push(d);
+    }
+    if (first) await this.store.put("meta", { ...meta, budgetDataAt: now } satisfies GroupMeta);
+    return { stored };
+  }
+
+  /** Every member's stored days (scores are computed from these) and the shared entries feed, newest first. */
+  async spending(members: readonly GroupMember[]): Promise<GroupSpendingData> {
+    const names = new Map(members.map((m) => [m.userId, m.username]));
+    const days: GroupSpendingData["days"] = [];
+    const feed: GroupSpendingData["feed"] = [];
+    for (const [key, day] of await this.store.list<GroupSpendingDay>({ prefix: "bday:" })) {
+      const userId = key.split(":")[1] as string;
+      const username = names.get(userId);
+      if (username === undefined) continue; // left the group
+      const { shared, ...facts } = day;
+      days.push({ userId, ...facts });
+      for (const s of shared) feed.push({ ...s, userId, username });
+    }
+    feed.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+    return { days, feed };
+  }
+
   /** Owner-only (checked by the caller). Returns the meta with the new rules; the caller stores it. */
   updateRules(meta: GroupMeta, raw: unknown, now: number): GroupMeta {
     if (!meta.budget) throw badRequest("This isn't a budget challenge");
@@ -103,4 +179,8 @@ export function budgetsLocked(meta: Pick<GroupMeta, "startDate">, now: number): 
 /** What counts (and subcategory settings) lock at the group's first spending data. */
 export function rulesLocked(meta: Pick<GroupMeta, "budgetDataAt">): boolean {
   return meta.budgetDataAt !== undefined;
+}
+
+function dayKey(userId: string, date: string): string {
+  return `bday:${userId}:${date}`;
 }

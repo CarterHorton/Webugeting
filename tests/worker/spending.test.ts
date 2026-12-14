@@ -119,11 +119,11 @@ describe("recurring spending", () => {
   it("creates due entries marked with their rule, once, catching up after missed runs", async () => {
     const rule = await s.addRule(rent, "rule-rent-001", now);
     expect(rule).toMatchObject({ id: "rule-rent-001", startDate: "2026-12-14", schedule: { every: "month", day: 1 } });
-    expect(await s.runRecurring(dec31)).toEqual({ created: 0, rules: 1 });
+    expect(await s.runRecurring(dec31)).toEqual({ created: 0, rules: 1, dates: [] });
 
     // The cron missed January 1st to March 2nd entirely.
-    expect(await s.runRecurring(Date.parse("2027-03-02T09:00:00Z"))).toEqual({ created: 3, rules: 1 });
-    expect(await s.runRecurring(Date.parse("2027-03-02T09:00:00Z"))).toEqual({ created: 0, rules: 1 });
+    expect(await s.runRecurring(Date.parse("2027-03-02T09:00:00Z"))).toEqual({ created: 3, rules: 1, dates: ["2027-01-01", "2027-02-01", "2027-03-01"] });
+    expect(await s.runRecurring(Date.parse("2027-03-02T09:00:00Z"))).toEqual({ created: 0, rules: 1, dates: [] });
     const { entries } = await s.ledger(winter);
     expect(entries.map((e) => [e.date, e.amountCents, e.categoryId, e.recurringRuleId])).toEqual([
       ["2027-03-01", 120_000, "housing", "rule-rent-001"],
@@ -153,7 +153,7 @@ describe("recurring spending", () => {
 
     await s.removeRule("rule-rent-001");
     expect((await s.setup()).rules).toEqual([]);
-    expect(await s.runRecurring(Date.parse("2027-02-01T09:00:00Z"))).toEqual({ created: 0, rules: 0 });
+    expect(await s.runRecurring(Date.parse("2027-02-01T09:00:00Z"))).toEqual({ created: 0, rules: 0, dates: [] });
   });
 
   it("validates rules", async () => {
@@ -174,6 +174,7 @@ describe("the daily job's recurring index", () => {
 
   it("creates due entries for every listed user, drops users with no rules left, and isolates failures", async () => {
     const forgotten: string[] = [];
+    const synced: [string, string[]][] = [];
     const report = await runDaily(
       {
         publishGlobal: async () => {},
@@ -186,14 +187,17 @@ describe("the daily job's recurring index", () => {
         listRecurringUsers: async () => ["u1", "u2", "u3"],
         runRecurring: async (userId) => {
           if (userId === "u3") throw new Error("boom");
-          return userId === "u1" ? { created: 2, rules: 1 } : { created: 0, rules: 0 };
+          return userId === "u1" ? { created: 2, rules: 1, dates: ["2026-12-13", "2026-12-14"] } : { created: 0, rules: 0, dates: [] };
         },
         forgetRecurringUser: async (userId) => void forgotten.push(userId),
+        syncSpending: async (userId, dates) => void synced.push([userId, dates]),
       },
       now,
     );
     expect(report.recurringCreated).toBe(2);
     expect(forgotten).toEqual(["u2"]);
+    // New entries reach the user's budget challenges before any week is published.
+    expect(synced).toEqual([["u1", ["2026-12-13", "2026-12-14"]]]);
     expect(report.errors).toHaveLength(1);
   });
 });

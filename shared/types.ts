@@ -1,4 +1,4 @@
-import type { BudgetRules, GroupSubcategory } from "./budget-group";
+import type { BudgetRules, GroupSpendingDay, GroupSubcategory, SharedSpend } from "./budget-group";
 import type { ChallengeType } from "./challenge";
 import type { Appearance } from "./appearance";
 import type { HustleProfile, HustleSuggestion, OnboardingStep } from "./onboarding";
@@ -101,6 +101,14 @@ export interface GroupDetail extends GroupSummary {
   budgetView?: BudgetGroupView;
   /** Only returned to the owner. */
   inviteCode?: string;
+}
+
+/** GET /api/groups/:id/spending: what a budget challenge's members see of each other's spending. */
+export interface GroupSpendingData {
+  /** One row per member per day with anything in it: counting totals, logged, check-in. */
+  days: (Omit<GroupSpendingDay, "shared"> & { userId: string })[];
+  /** Entries members chose to share, newest first. */
+  feed: (SharedSpend & { userId: string; username: string })[];
 }
 
 export interface GroupEntry {

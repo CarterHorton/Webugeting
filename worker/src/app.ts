@@ -2,7 +2,7 @@ import { isDefaultCategory } from "../../shared/categories";
 import { validateEmail } from "../../shared/email";
 import { INCOME_CATEGORY_ID, validateIncomeInput } from "../../shared/income";
 import { checkPassword } from "../../shared/password";
-import { isValidIsoDate, toIsoDate } from "../../shared/time";
+import { addDays, isValidIsoDate, toIsoDate } from "../../shared/time";
 import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
 import { canAct, canGrant, canReviewConversation, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
 import { cleanReportText, validateReportInput } from "../../shared/reports";
@@ -28,6 +28,7 @@ import { RESET_TTL_MS } from "./services/password-reset";
 import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, unblockUser, type SocialPort } from "./services/friend-flows";
 import { directChatName } from "./services/direct-chat-service";
 import type { IncomingResult, Person } from "./services/social-service";
+import { syncUserSpending } from "./spending-sync";
 
 interface Ctx {
   request: Request;
@@ -553,15 +554,22 @@ router.on("GET", "/api/me/spending/entries", async (ctx) => {
   return json(await unwrap(userObj(ctx.env, s.userId).spendingLedger(range)));
 });
 
+// Every change to a date is then sent to the user's budget challenges, filtered to what each
+// counts (spending-sync.ts). Nothing else about spending reaches a group.
+
 router.on("POST", "/api/me/spending/entries", async (ctx) => {
   const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
-  return json(await unwrap(userObj(ctx.env, s.userId).addSpending(body, randomId(), ctx.now)), { status: 201 });
+  const entry = await unwrap(userObj(ctx.env, s.userId).addSpending(body, randomId(), ctx.now));
+  await syncUserSpending(ctx.env, s.userId, [entry.date], ctx.now);
+  return json(entry, { status: 201 });
 });
 
 router.on("DELETE", "/api/me/spending/entries/:date/:id", async (ctx, params) => {
   const s = await requireSession(ctx);
-  await unwrap(userObj(ctx.env, s.userId).deleteSpending(requireDate(params, "date"), requireId(params, "id"), ctx.now));
+  const date = requireDate(params, "date");
+  await unwrap(userObj(ctx.env, s.userId).deleteSpending(date, requireId(params, "id"), ctx.now));
+  await syncUserSpending(ctx.env, s.userId, [date], ctx.now);
   return json({ ok: true });
 });
 
@@ -569,12 +577,16 @@ router.on("DELETE", "/api/me/spending/entries/:date/:id", async (ctx, params) =>
 router.on("POST", "/api/me/check-ins", async (ctx) => {
   const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
-  return json(await unwrap(userObj(ctx.env, s.userId).checkIn(String(body.date ?? ""), ctx.now)), { status: 201 });
+  const checkIn = await unwrap(userObj(ctx.env, s.userId).checkIn(String(body.date ?? ""), ctx.now));
+  await syncUserSpending(ctx.env, s.userId, [checkIn.date], ctx.now);
+  return json(checkIn, { status: 201 });
 });
 
 router.on("DELETE", "/api/me/check-ins/:date", async (ctx, params) => {
   const s = await requireSession(ctx);
-  await unwrap(userObj(ctx.env, s.userId).removeCheckIn(requireDate(params, "date"), ctx.now));
+  const date = requireDate(params, "date");
+  await unwrap(userObj(ctx.env, s.userId).removeCheckIn(date, ctx.now));
+  await syncUserSpending(ctx.env, s.userId, [date], ctx.now);
   return json({ ok: true });
 });
 
@@ -609,6 +621,8 @@ router.on("POST", "/api/me/spending/rules", async (ctx) => {
   // Listed first: if saving the rule fails, the daily job finds no rules and unlists the user.
   await unwrap(registry(ctx.env).addRecurringUser(s.userId));
   const rule = await unwrap(userObj(ctx.env, s.userId).addRecurringRule(body, randomId(), ctx.now));
+  // A rule due today has already logged today's entry.
+  await syncUserSpending(ctx.env, s.userId, [toIsoDate(ctx.now)], ctx.now);
   return json(rule, { status: 201 });
 });
 
@@ -829,7 +843,7 @@ router.on("POST", "/api/groups", async (ctx) => {
   const inviteCode = randomId(12);
   const summary = await unwrap(groupObj(env, id).create({ id, ...v.value, inviteCode, owner: s, now: ctx.now }));
   await unwrap(registry(env).registerGroup(id, inviteCode));
-  await unwrap(userObj(env, s.userId).addGroup({ id, name: summary.name }));
+  await unwrap(userObj(env, s.userId).addGroup({ id, name: summary.name, type: summary.type }));
   return json(summary, { status: 201 });
 });
 
@@ -936,6 +950,13 @@ router.on("GET", "/api/groups/:id/chat", async (ctx, params) => {
 
 // ----- invites -----
 
+/** A budget challenge scores a joiner from the day they join: send what they already logged for it (today, plus the time-zone day ahead). */
+async function sendJoinersSpending(ctx: Ctx, userId: string, groupId: string, type: string): Promise<void> {
+  if (type !== "budget") return;
+  const today = toIsoDate(ctx.now);
+  await syncUserSpending(ctx.env, userId, [today, addDays(today, 1)], ctx.now, [groupId]);
+}
+
 async function groupForInvite(env: Env, code: string): Promise<string> {
   if (!ID_RE.test(code)) throw new AppError(404, "Invite link is invalid or has been replaced");
   const id = await unwrap(registry(env).lookupInvite(code));
@@ -955,7 +976,8 @@ router.on("POST", "/api/invites/:code/join", async (ctx, params) => {
   const id = await groupForInvite(ctx.env, code);
   const body = await readJson(ctx.request);
   const summary = await unwrap(groupObj(ctx.env, id).join(s, code, ctx.now, body.budgetCents));
-  await unwrap(userObj(ctx.env, s.userId).addGroup({ id, name: summary.name }));
+  await unwrap(userObj(ctx.env, s.userId).addGroup({ id, name: summary.name, type: summary.type }));
+  await sendJoinersSpending(ctx, s.userId, id, summary.type);
   return json(summary);
 });
 
@@ -983,8 +1005,9 @@ router.on("POST", "/api/me/group-invites/:groupId/accept", async (ctx, params) =
   const invite = await unwrap(user.getGroupInvite(groupId));
   const body = await readJson(ctx.request);
   const summary = await unwrap(groupObj(ctx.env, groupId).joinByFriendInvite(me(s), invite.fromUserId, ctx.now, body.budgetCents));
-  await unwrap(user.addGroup({ id: groupId, name: summary.name }));
+  await unwrap(user.addGroup({ id: groupId, name: summary.name, type: summary.type }));
   await unwrap(user.removeGroupInvite(groupId));
+  await sendJoinersSpending(ctx, s.userId, groupId, summary.type);
   return json(summary);
 });
 

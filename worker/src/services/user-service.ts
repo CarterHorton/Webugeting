@@ -1,3 +1,4 @@
+import type { ChallengeType } from "../../../shared/challenge";
 import { validateDisplayName } from "../../../shared/impersonation";
 import { DEFAULT_APPEARANCE, validateAppearance, type Appearance } from "../../../shared/appearance";
 import {
@@ -80,6 +81,8 @@ export type PasswordResetRequest =
 export interface GroupRef {
   id: string;
   name: string;
+  /** Missing on groups joined before types existed, which are all hustle challenges. */
+  type?: ChallengeType;
 }
 
 /** One instance per user. Holds the user's private, encrypted copy of everything they log. */

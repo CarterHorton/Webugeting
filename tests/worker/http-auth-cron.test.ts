@@ -181,7 +181,8 @@ describe("runDaily", () => {
       sendEmail: async (m) => void sent.push(m.to),
       groupUrl: (id) => `https://app/groups/${id}`,
       listRecurringUsers: async () => [],
-      runRecurring: async () => ({ created: 0, rules: 0 }),
+      runRecurring: async () => ({ created: 0, rules: 0, dates: [] }),
+      syncSpending: async () => {},
       forgetRecurringUser: async () => {},
       ...overrides,
     };

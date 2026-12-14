@@ -18,7 +18,7 @@ import { GlobalStatsService } from "./services/global-stats-service";
 import { GroupService, type NewGroup, type UserRef } from "./services/group-service";
 import { RegistryService, type AccountClaim } from "./services/registry-service";
 import type { IncomingResult, Person } from "./services/social-service";
-import { UserService, type NewUser, type ProfilePatch } from "./services/user-service";
+import { UserService, type GroupRef, type NewUser, type ProfilePatch } from "./services/user-service";
 
 /**
  * Thin Durable Object adapters. All business logic lives in ./services so it can
@@ -121,7 +121,7 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async listEntries() { return capture(async () => (await this.service()).listEntries()); }
   async deleteEntry(id: string, now: number) { return capture(async () => (await this.service()).deleteEntry(id, now)); }
   async listGroups() { return capture(async () => (await this.service()).listGroups()); }
-  async addGroup(g: { id: string; name: string }) { return capture(async () => (await this.service()).addGroup(g)); }
+  async addGroup(g: GroupRef) { return capture(async () => (await this.service()).addGroup(g)); }
   async removeGroup(id: string) { return capture(async () => (await this.service()).removeGroup(id)); }
   async getPublicProfile() { return capture(async () => (await this.service()).getPublicProfile()); }
   async setPrivacy(p: PrivacySettings) { return capture(async () => (await this.service()).updateProfile({ privacy: p })); }
@@ -343,6 +343,9 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
   async addBudgetSubcategory(userId: string, raw: { label?: unknown; parentId?: unknown; counts?: unknown }, now: number) {
     return capture(async () => (await this.service()).addBudgetSubcategory(userId, raw, now));
   }
+  async budgetPushTarget(userId: string, now: number) { return capture(async () => (await this.service()).budgetPushTarget(userId, now)); }
+  async receiveBudgetDays(userId: string, days: unknown, now: number) { return capture(async () => (await this.service()).receiveBudgetDays(userId, days, now)); }
+  async spending(userId: string) { return capture(async () => (await this.service()).spending(userId)); }
   async setMyBudget(userId: string, raw: unknown, now: number) { return capture(async () => (await this.service()).setMyBudget(userId, raw, now)); }
   /** Account deletion: see GroupService.purgeUser. Wipes the object entirely if nobody is left. */
   async purgeUser(userId: string) {

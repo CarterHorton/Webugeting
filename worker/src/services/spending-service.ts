@@ -164,11 +164,12 @@ export class SpendingService {
    * ids are derived from the rule and date, and each rule remembers how far it has run, so a
    * rerun or a crash part-way never duplicates, and a deleted entry is not brought back.
    */
-  async runRecurring(now: number): Promise<{ created: number; rules: number }> {
-    if (!(await this.isActive())) return { created: 0, rules: 0 };
+  async runRecurring(now: number): Promise<{ created: number; rules: number; dates: string[] }> {
+    if (!(await this.isActive())) return { created: 0, rules: 0, dates: [] };
     const today = toIsoDate(now);
     const rules = await this.rules();
     let created = 0;
+    const dates = new Set<string>();
     for (const rule of rules) {
       if (rule.doneThrough >= today) continue;
       for (const date of dueDates(rule.schedule, addDays(rule.doneThrough, 1), today)) {
@@ -178,10 +179,12 @@ export class SpendingService {
         const entry: SpendingEntry = { id, ...details, date, createdAt: now, recurringRuleId: rule.id };
         await this.store.put(entryKey(date, id), entry);
         created++;
+        dates.add(date);
       }
       await this.store.put(`rule:${rule.id}`, { ...rule, doneThrough: today } satisfies RecurringRule);
     }
-    return { created, rules: rules.length };
+    // The dates entries were created on, so the Worker can send them to budget challenges.
+    return { created, rules: rules.length, dates: [...dates].sort() };
   }
 }
 

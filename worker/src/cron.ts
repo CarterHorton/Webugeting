@@ -5,7 +5,8 @@ import type { TickResult } from "./services/group-service";
 /**
  * Daily job (cron "0 9 * * *" = 09:00 UTC). On Sundays the group ticks publish
  * the week that just ended; every day they archive groups that have ended, the
- * global top-5 categories are refreshed, and due recurring spending entries are created.
+ * global top-5 categories are refreshed, and due recurring spending entries are created (and
+ * sent to the user's budget challenges).
  *
  * Dependencies are injected so the orchestration is unit-testable.
  */
@@ -19,8 +20,10 @@ export interface CronDeps {
   groupUrl(groupId: string): string;
   /** Users with recurring spending rules, and creating their due entries (services/spending-service.ts). */
   listRecurringUsers(): Promise<string[]>;
-  runRecurring(userId: string, now: number): Promise<{ created: number; rules: number }>;
+  runRecurring(userId: string, now: number): Promise<{ created: number; rules: number; dates: string[] }>;
   forgetRecurringUser(userId: string): Promise<void>;
+  /** Sends a user's changed dates to their budget challenges (services/budget-sync.ts). */
+  syncSpending(userId: string, dates: string[], now: number): Promise<void>;
 }
 
 export interface CronReport {
@@ -42,6 +45,8 @@ export async function runDaily(deps: CronDeps, now: number): Promise<CronReport>
       try {
         const r = await deps.runRecurring(userId, now);
         report.recurringCreated += r.created;
+        // Before the group ticks, so this week's recurring spending is in what gets published.
+        if (r.dates.length > 0) await deps.syncSpending(userId, r.dates, now);
         // No rules left (all removed, or the account was deleted): stop visiting this user.
         if (r.rules === 0) await deps.forgetRecurringUser(userId);
       } catch (e) {

@@ -190,3 +190,162 @@ export function validateGroupSubcategory(
   }
   return ok({ id, label, parentId, ...(differs ? { counts: raw.counts as boolean } : {}) });
 }
+
+// ----- spending as a budget challenge sees it (§2, §9) -----
+
+/** An entry its owner ticked "share this" for, as the group's activity feed shows it. */
+export interface SharedSpend {
+  id: string;
+  amountCents: number;
+  /** Base category id. */
+  categoryId: SpendingCategoryId;
+  /** This group's subcategory, if the member picked one. */
+  subcategoryId?: string;
+  date: string;
+  note?: string;
+  createdAt: number;
+}
+
+/**
+ * One member's day in one budget challenge. Built in the Worker from the member's ledger and
+ * filtered to the group's counting categories before it leaves: no essentials (unless the
+ * group counts everything), no income, no personal subcategories, no notes of unshared entries.
+ */
+export interface GroupSpendingDay {
+  date: string;
+  /** Counting spending, per base category id or this group's subcategory id ("g-…"). */
+  cents: Record<string, number>;
+  /** The member entered spending themselves (any category). Recurring entries never set this. */
+  logged: boolean;
+  /** "No counted spending today". */
+  checkIn: boolean;
+  /** Details of the counting entries the member chose to share. */
+  shared: SharedSpend[];
+}
+
+/** What the Worker needs to know about one of a member's budget challenges before sending spending to it. */
+export interface BudgetPushTarget {
+  groupId: string;
+  rules: Pick<BudgetRules, "whatCounts" | "categoryIds">;
+  subcategories: GroupSubcategory[];
+  /** The days the member's spending is scored on: [startDate, endDate), from the day they joined. */
+  startDate: string;
+  endDate: string;
+  joinDate: string;
+}
+
+interface LedgerEntry {
+  id: string;
+  amountCents: number;
+  categoryId: SpendingCategoryId;
+  date: string;
+  note: string;
+  shared: boolean;
+  createdAt: number;
+  recurringRuleId?: string;
+  groupSubcategory?: { groupId: string; id: string };
+}
+
+/** This group's subcategory for an entry, if it picked one that still exists under the same base category. */
+function groupSubFor(e: LedgerEntry, groupId: string, subs: ReadonlyMap<string, GroupSubcategory>): GroupSubcategory | undefined {
+  if (e.groupSubcategory?.groupId !== groupId) return undefined;
+  const sub = subs.get(e.groupSubcategory.id);
+  return sub && sub.parentId === e.categoryId ? sub : undefined;
+}
+
+/**
+ * The privacy filter: each of `dates` as `target`'s group may see it. A day with nothing in it
+ * is still returned, so the group can drop what it stored for that day before.
+ */
+export function groupSpendingDays(
+  ledger: { entries: readonly LedgerEntry[]; checkIns: readonly { date: string }[] },
+  target: Pick<BudgetPushTarget, "groupId" | "rules" | "subcategories">,
+  dates: readonly string[],
+): GroupSpendingDay[] {
+  const counting = new Set<string>(countingIds(target.rules));
+  const subs = new Map(target.subcategories.map((s) => [s.id, s]));
+  const checkIns = new Set(ledger.checkIns.map((c) => c.date));
+  return dates.map((date) => {
+    const day: GroupSpendingDay = { date, cents: {}, logged: false, checkIn: checkIns.has(date), shared: [] };
+    for (const e of ledger.entries) {
+      if (e.date !== date) continue;
+      if (!e.recurringRuleId) day.logged = true;
+      const sub = groupSubFor(e, target.groupId, subs);
+      if (!(sub ? subcategoryCounts(sub, target.rules) : counting.has(e.categoryId))) continue;
+      const key = sub?.id ?? e.categoryId;
+      day.cents[key] = (day.cents[key] ?? 0) + e.amountCents;
+      if (e.shared) {
+        day.shared.push({
+          id: e.id,
+          amountCents: e.amountCents,
+          categoryId: e.categoryId,
+          ...(sub ? { subcategoryId: sub.id } : {}),
+          date,
+          ...(e.note ? { note: e.note } : {}),
+          createdAt: e.createdAt,
+        });
+      }
+    }
+    return day;
+  });
+}
+
+export function isEmptySpendingDay(day: GroupSpendingDay): boolean {
+  return !day.logged && !day.checkIn && day.shared.length === 0 && Object.keys(day.cents).length === 0;
+}
+
+const MAX_SHARED_PER_DAY = 200;
+const ENTRY_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * The group's own check of a pushed day: everything in it must count in this group, so a
+ * mistake upstream can't store essentials or anything else the group must never see.
+ */
+export function validateGroupSpendingDay(
+  raw: unknown,
+  rules: Pick<BudgetRules, "whatCounts" | "categoryIds">,
+  subcategories: readonly GroupSubcategory[],
+): Result<GroupSpendingDay> {
+  if (!raw || typeof raw !== "object") return err("Invalid day");
+  const r = raw as Record<string, unknown>;
+  if (typeof r.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) return err("Invalid date");
+  const date = r.date;
+  const counting = new Set<string>(countingIds(rules));
+  const subs = new Map(subcategories.map((s) => [s.id, s]));
+  const keyCounts = (key: string) => counting.has(key) || (subs.has(key) && subcategoryCounts(subs.get(key) as GroupSubcategory, rules));
+
+  if (!r.cents || typeof r.cents !== "object" || Array.isArray(r.cents)) return err("Invalid totals");
+  const cents: Record<string, number> = {};
+  for (const [key, value] of Object.entries(r.cents)) {
+    if (!keyCounts(key)) return err("Spending in a category this challenge doesn't count");
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return err("Invalid totals");
+    cents[key] = value;
+  }
+  if (typeof r.logged !== "boolean" || typeof r.checkIn !== "boolean") return err("Invalid day");
+  if (!Array.isArray(r.shared) || r.shared.length > MAX_SHARED_PER_DAY) return err("Invalid shared entries");
+  const shared: SharedSpend[] = [];
+  for (const s of r.shared as Record<string, unknown>[]) {
+    if (!s || typeof s !== "object" || typeof s.id !== "string" || !ENTRY_ID_RE.test(s.id)) return err("Invalid shared entry");
+    if (!validateAmountCents(s.amountCents).ok || !isSpendingCategoryId(s.categoryId) || s.date !== date) return err("Invalid shared entry");
+    const sub = typeof s.subcategoryId === "string" ? subs.get(s.subcategoryId) : undefined;
+    if (s.subcategoryId !== undefined && (!sub || sub.parentId !== s.categoryId)) return err("Invalid shared entry");
+    if (!keyCounts(sub?.id ?? s.categoryId)) return err("Spending in a category this challenge doesn't count");
+    if (s.note !== undefined && (typeof s.note !== "string" || s.note.length > 500)) return err("Invalid shared entry");
+    if (typeof s.createdAt !== "number") return err("Invalid shared entry");
+    shared.push({
+      id: s.id,
+      amountCents: s.amountCents as number,
+      categoryId: s.categoryId,
+      ...(sub ? { subcategoryId: sub.id } : {}),
+      date,
+      ...(s.note ? { note: s.note as string } : {}),
+      createdAt: s.createdAt,
+    });
+  }
+  return ok({ date, cents, logged: r.logged, checkIn: r.checkIn, shared });
+}
+
+/** A stored day's facts for scoring (shared/budget.ts). */
+export function dayFacts(day: Pick<GroupSpendingDay, "cents" | "logged" | "checkIn">): { countingCents: number; logged: boolean; checkIn: boolean } {
+  return { countingCents: Object.values(day.cents).reduce((a, b) => a + b, 0), logged: day.logged, checkIn: day.checkIn };
+}
