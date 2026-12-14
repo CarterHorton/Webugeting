@@ -375,7 +375,9 @@ button.chip:disabled { opacity: 0.4; }
 .personalize .button { background: var(--primary); }
 .stat.goal { flex-direction: row; }
 
-/* ----- motion (kit v2). The reduce-motion rules above turn all of this off. ----- */
+/* ----- motion (kit v2). The reduce-motion rules above turn all of this off.
+   An element whose keyframes come from a separate animation-name needs longhands: the
+   production minifier turns a nameless `animation:` shorthand into `animation: none`. ----- */
 :root { --dur-fast: 120ms; --dur-base: 240ms; --dur-slow: 420ms; --ease: cubic-bezier(.2, .8, .2, 1); }
 @keyframes wb-in-fwd { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
 @keyframes wb-in-back { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
@@ -503,7 +505,7 @@ main.wide { max-width: none; padding: 0; }
   .lp-stage { display: block; position: absolute; inset: 0; pointer-events: none; animation: lp-blur .9s ease-in-out 2.45s both; }
   .lp-podium { position: absolute; left: 50%; bottom: 12%; width: 0; height: 0; }
   .lp-racers { position: absolute; left: -230px; bottom: 0; display: flex; align-items: flex-end; gap: 28px; transform: skewX(-10deg); }
-  .lp-racer { position: relative; width: 128px; display: flex; align-items: flex-end; animation: 1.15s cubic-bezier(.2,.75,.25,1) both; }
+  .lp-racer { position: relative; width: 128px; display: flex; align-items: flex-end; animation-duration: 1.15s; animation-timing-function: cubic-bezier(.2,.75,.25,1); animation-fill-mode: both; }
   .lp-r1 { height: 300px; animation-name: lp-in1; }
   .lp-r2 { height: 400px; animation-name: lp-in2; }
   .lp-r3 { height: 200px; animation-name: lp-in3; }
@@ -513,7 +515,7 @@ main.wide { max-width: none; padding: 0; }
   }
   .lp-r2 .lp-streak { width: 70vw; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--logo-accent) 35%, transparent)); }
   .lp-r3 .lp-streak { width: 50vw; }
-  .lp-bar { width: 100%; height: 100%; border-radius: 8px; background: var(--logo-side); transform-origin: 50% 100%; animation: 1.1s ease-in-out 1.1s both; }
+  .lp-bar { width: 100%; height: 100%; border-radius: 8px; background: var(--logo-side); transform-origin: 50% 100%; animation-duration: 1.1s; animation-timing-function: ease-in-out; animation-delay: 1.1s; animation-fill-mode: both; }
   .lp-b1 { animation-name: lp-up1; }
   .lp-b2 { animation-name: lp-up2; background: var(--logo-accent); }
   .lp-b3 { animation-name: lp-up3; }
@@ -557,7 +559,7 @@ main.wide { max-width: none; padding: 0; }
 /* Bars start low and the coin hidden until the board scrolls into view (.play), then they bounce up. */
 .lp-mb { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(.05); }
 .lp-mcoin { opacity: 0; }
-.lp-board.play .lp-mb { transform: none; animation: 1.5s ease-in-out both; }
+.lp-board.play .lp-mb { transform: none; animation-duration: 1.5s; animation-timing-function: ease-in-out; animation-fill-mode: both; }
 .lp-board.play .lp-mb3 { animation-name: lp-k3; }
 .lp-board.play .lp-mb2 { animation-name: lp-k2; }
 .lp-board.play .lp-mb1 { animation-name: lp-k1; }
