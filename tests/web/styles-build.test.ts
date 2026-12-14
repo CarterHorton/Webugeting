@@ -16,4 +16,12 @@ describe("styles.css after production minification", () => {
     const stripped = css.match(/[^{}]*\{[^{}]*animation:none(?!!important)[^{}]*\}/g) ?? [];
     expect(stripped).toEqual([]);
   });
+
+  // The <body> box is only as tall as the page's content; the root's background fills the whole
+  // window (and the overscroll), so the dot grid has to be painted there.
+  it("paints the dot grid on the root, not on <body>", () => {
+    const rules = css.match(/[^{}]*\{[^{}]*background-image:var\(--dot-grid\)[^{}]*\}/g) ?? [];
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) expect(rule.slice(0, rule.indexOf("{")).trim()).toBe(":root");
+  });
 });

@@ -17,7 +17,10 @@
   font-family: var(--font-sans);
   line-height: 1.5;
   color: var(--text-primary);
-  background: var(--surface-0);
+  /* On the root, not <body>: the root's background fills the whole window, however short the page. */
+  background-color: var(--surface-0);
+  background-image: var(--dot-grid);
+  background-size: 24px 24px;
 
   /* Sea (default accent) */
   --primary: #0E5A75;
@@ -119,7 +122,7 @@
 .mono, .num, .stat-value, .bar-value, kbd, code { font-family: var(--font-mono); }
 
 * { box-sizing: border-box; }
-body { margin: 0; background-image: var(--dot-grid); background-size: 24px 24px; }
+body { margin: 0; }
 main { max-width: 1120px; margin: 0 auto; padding: var(--pad) 1rem 4rem; }
 h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 0.5rem; }
 h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 0.75rem; }
@@ -415,7 +418,7 @@ button.chip { transition: background-color var(--dur-base), color var(--dur-base
 button.chip:active:not(:disabled) { transform: scale(.97); }
 button.chip .tick { display: inline-block; animation: wb-pop var(--dur-base) var(--ease) both; }
 .segment, .swatch, .preview, .preview .bar-fill { transition: background-color var(--dur-base), border-color var(--dur-base), color var(--dur-base), box-shadow var(--dur-base); }
-body, .card, .topbar { transition: background-color var(--dur-slow), border-color var(--dur-slow), color var(--dur-slow); }
+:root, .card, .topbar { transition: background-color var(--dur-slow), border-color var(--dur-slow), color var(--dur-slow); }
 .suggestions > li { animation: wb-rise var(--dur-slow) var(--ease) both; animation-delay: calc(150ms + var(--i, 0) * 110ms); }
 
 .ob-done .mark .bar { transform-box: fill-box; transform-origin: bottom; animation: wb-grow 520ms var(--ease) both; }
