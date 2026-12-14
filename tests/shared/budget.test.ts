@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { budgetLeaders, dailyAllowanceCents, rankBudgetBoard, scoreMember, type DayFacts } from "../../shared/budget";
+import {
+  budgetLeaderLine, budgetLeaders, budgetSpans, buildBudgetSnapshot, dailyAllowanceCents, formatPctLeft, rankBudgetBoard,
+  removeFromBudgetSnapshot, scoreMember, type DayFacts,
+} from "../../shared/budget";
 
 describe("dailyAllowanceCents", () => {
   it("spreads a weekly budget over 7 days", () => {
@@ -111,5 +114,67 @@ describe("rankBudgetBoard", () => {
     const over = rankBudgetBoard([member(fullWeek(1000), undefined, "u1", "alice"), member(fullWeek(1200), undefined, "u2", "bob")], WEEK);
     expect(over[0]).toMatchObject({ username: "alice", rank: 1, pctLeft: 0 });
     expect(budgetLeaders(over)).toEqual([]);
+  });
+});
+
+describe("budget snapshots", () => {
+  // Challenge starts Wednesday 2026-12-09 and runs 30 days.
+  const window = { startDate: "2026-12-09", endDate: "2027-01-08" };
+  const daily = (from: number, to: number, f: DayFacts) => {
+    const out: Record<string, DayFacts> = {};
+    for (let d = from; d <= to; d++) out[`2026-12-${String(d).padStart(2, "0")}`] = f;
+    return out;
+  };
+  const alice = member(daily(9, 19, logged(0)), "2026-12-09", "u1", "alice"); // never spends
+  const bob = member(daily(9, 19, logged(1200)), "2026-12-09", "u2", "bob"); // $12/day on $10
+  const cara = member(daily(9, 19, logged(500)), "2026-12-09", "u3", "cara"); // $5/day
+
+  it("splits the live board into this week and the whole challenge so far, inside the challenge", () => {
+    expect(budgetSpans(window, "2026-12-06")).toEqual({ week: { start: "2026-12-09", end: "2026-12-12" }, challenge: { start: "2026-12-09", end: "2026-12-12" } });
+    expect(budgetSpans(window, "2027-01-03")).toEqual({ week: { start: "2027-01-03", end: "2027-01-07" }, challenge: { start: "2026-12-09", end: "2027-01-07" } });
+  });
+
+  it("covers only the challenge's days in its first week and keeps nothing but scores in rows", () => {
+    const snap = buildBudgetSnapshot("2026-12-06", [alice, bob, cara], window, 42);
+    // Wed-Sat is 4 days: $40 budget. bob spent $48 => -20%.
+    expect(snap.weekly.map((r) => [r.username, r.rank, r.budgetCents, r.spentCents, r.pctLeft])).toEqual([
+      ["alice", 1, 4000, 0, 100],
+      ["cara", 2, 4000, 2000, 50],
+      ["bob", 3, 4000, 4800, -20],
+    ]);
+    expect(snap.leaders).toEqual([{ userId: "u1", username: "alice" }]);
+    expect(Object.keys(snap.weekly[0]!).sort()).toEqual(["budgetCents", "daysLogged", "noSpendDays", "pctLeft", "rank", "spentCents", "userId", "username"]);
+    expect(snap).toMatchObject({ weekId: "2026-12-06", weekStart: "2026-12-09", weekEnd: "2026-12-12", publishedAt: 42, final: false });
+  });
+
+  it("makes the whole-challenge ranking cumulative up to the end of the week", () => {
+    // Second week: 12-09 .. 12-19 is 11 days, $110. cara spent $55 => 50%.
+    const snap = buildBudgetSnapshot("2026-12-13", [alice, bob, cara], window, 1);
+    expect(snap.cumulative.find((r) => r.username === "cara")).toMatchObject({ budgetCents: 11000, spentCents: 5500, pctLeft: 50 });
+    expect(snap.weekly.find((r) => r.username === "cara")).toMatchObject({ budgetCents: 7000, spentCents: 3500 });
+  });
+
+  it("removes a person and re-ranks the rest, including the leader", () => {
+    const snap = removeFromBudgetSnapshot(buildBudgetSnapshot("2026-12-06", [alice, bob, cara], window, 1), "u1");
+    expect(snap.weekly.map((r) => [r.username, r.rank])).toEqual([["cara", 1], ["bob", 2]]);
+    expect(snap.cumulative.map((r) => [r.username, r.rank])).toEqual([["cara", 1], ["bob", 2]]);
+    expect(snap.leaders).toEqual([{ userId: "u3", username: "cara" }]);
+  });
+
+  it("names the leader and how far under budget they finished, or says there was none", () => {
+    expect(budgetLeaderLine(buildBudgetSnapshot("2026-12-06", [bob, cara], window, 1))).toBe("@cara finished 50% under budget.");
+    const tie = buildBudgetSnapshot("2026-12-06", [cara, member(daily(9, 12, logged(500)), "2026-12-09", "u4", "dan")], window, 1);
+    expect(budgetLeaderLine(tie)).toBe("@cara and @dan finished 50% under budget.");
+    expect(budgetLeaderLine(buildBudgetSnapshot("2026-12-06", [bob], window, 1))).toBe("No leader this week: everyone finished at or over budget.");
+  });
+});
+
+describe("formatPctLeft", () => {
+  it("uses a real minus sign and whole percents, never showing a nonzero value as 0%", () => {
+    expect(formatPctLeft(-20)).toBe("\u221220%");
+    expect(formatPctLeft(34.4)).toBe("34%");
+    expect(formatPctLeft(-0.3)).toBe("\u22121%");
+    expect(formatPctLeft(0.2)).toBe("1%");
+    expect(formatPctLeft(0)).toBe("0%");
   });
 });

@@ -1,5 +1,5 @@
 import { competitionRanks, type MemberRef } from "./leaderboard";
-import { addDays } from "./time";
+import { addDays, type DateWindow } from "./time";
 
 /**
  * Budget challenge scoring (docs/BUDGET_CHALLENGE.md §5-6), the budget counterpart to
@@ -117,4 +117,83 @@ function rankRows(rows: readonly Omit<BudgetRow, "rank">[]): BudgetRow[] {
 /** Rank-1 members with % left above 0. Empty when everyone finished at or over budget. */
 export function budgetLeaders(rows: readonly BudgetRow[]): MemberRef[] {
   return rows.filter((r) => r.rank === 1 && r.pctLeft > 0).map(({ userId, username }) => ({ userId, username }));
+}
+
+/**
+ * The two board spans for the week starting `weekId` (a Sunday), clipped to the challenge:
+ * the week itself and the whole challenge up to the week's end. For the live board pass the
+ * current week and `today` to rankBudgetBoard, which leaves out days after today.
+ */
+export function budgetSpans(window: DateWindow, weekId: string): { week: Span; challenge: Span } {
+  const lastDay = addDays(window.endDate, -1);
+  const weekEnd = addDays(weekId, 6);
+  const end = weekEnd < lastDay ? weekEnd : lastDay;
+  return {
+    week: { start: weekId > window.startDate ? weekId : window.startDate, end },
+    challenge: { start: window.startDate, end },
+  };
+}
+
+/**
+ * A published budget board. Rows hold only scores and counting totals: no essential
+ * spending, income, notes or category names.
+ */
+export interface BudgetSnapshot {
+  weekId: string;
+  /** First and last days covered (inclusive), clipped to the challenge. */
+  weekStart: string;
+  weekEnd: string;
+  publishedAt: number;
+  weekly: BudgetRow[];
+  /** The whole challenge up to the end of this week. */
+  cumulative: BudgetRow[];
+  /** Rank 1 with % left above 0; empty when everyone finished at or over budget. */
+  leaders: MemberRef[];
+  final: boolean;
+}
+
+/** Freezes the board for `weekId`. Every day in it is past, so missing days count in full. */
+export function buildBudgetSnapshot(
+  weekId: string,
+  members: readonly BudgetMember[],
+  window: DateWindow,
+  publishedAt: number,
+  final = false,
+): BudgetSnapshot {
+  const spans = budgetSpans(window, weekId);
+  const weekly = rankBudgetBoard(members, spans.week);
+  return {
+    weekId,
+    weekStart: spans.week.start,
+    weekEnd: spans.week.end,
+    publishedAt,
+    weekly,
+    cumulative: rankBudgetBoard(members, spans.challenge),
+    leaders: budgetLeaders(weekly),
+    final,
+  };
+}
+
+/** A published snapshot with one person removed (account deletion); the rest keep their scores and are re-ranked. */
+export function removeFromBudgetSnapshot(snap: BudgetSnapshot, userId: string): BudgetSnapshot {
+  const rerank = (rows: readonly BudgetRow[]) => rankRows(rows.filter((r) => r.userId !== userId).map(({ rank: _rank, ...r }) => r));
+  const weekly = rerank(snap.weekly);
+  return { ...snap, weekly, cumulative: rerank(snap.cumulative), leaders: budgetLeaders(weekly) };
+}
+
+/**
+ * Whole percents with a real minus sign ("−20%"). A nonzero value never shows as "0%":
+ * slightly over budget reads "−1%", so the number agrees with the "over budget" label.
+ */
+export function formatPctLeft(pctLeft: number): string {
+  const whole = Math.round(Math.abs(pctLeft));
+  const shown = pctLeft !== 0 && whole === 0 ? 1 : whole;
+  return `${pctLeft < 0 ? "\u2212" : ""}${shown}%`;
+}
+
+/** The Sunday email's headline for a budget group. */
+export function budgetLeaderLine(snap: BudgetSnapshot): string {
+  if (snap.leaders.length === 0) return "No leader this week: everyone finished at or over budget.";
+  const names = snap.leaders.map((l) => `@${l.username}`).join(" and ");
+  return `${names} finished ${formatPctLeft(snap.weekly[0]?.pctLeft ?? 0)} under budget.`;
 }
