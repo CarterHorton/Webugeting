@@ -43,6 +43,42 @@ namespace_id = "41002"
   limit = 3
   period = 60
 
+# Per-account limits on every other write (worker/src/auth/rate-limit.ts, enforceWriteLimits).
+[[ratelimits]]
+name = "WRITE_LIMITER"
+namespace_id = "41003"
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+[[ratelimits]]
+name = "MESSAGE_LIMITER"
+namespace_id = "41004"
+  [ratelimits.simple]
+  limit = 30
+  period = 60
+
+[[ratelimits]]
+name = "ENTRY_LIMITER"
+namespace_id = "41005"
+  [ratelimits.simple]
+  limit = 20
+  period = 60
+
+[[ratelimits]]
+name = "SOCIAL_LIMITER"
+namespace_id = "41006"
+  [ratelimits.simple]
+  limit = 15
+  period = 60
+
+[[ratelimits]]
+name = "GROUP_CREATE_LIMITER"
+namespace_id = "41007"
+  [ratelimits.simple]
+  limit = 3
+  period = 60
+
 [[durable_objects.bindings]]
 name = "REGISTRY"
 class_name = "RegistryDO"
