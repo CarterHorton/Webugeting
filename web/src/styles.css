@@ -297,6 +297,7 @@ button.chip:disabled { opacity: 0.4; }
 
 /* Selectable cards */
 .choices { border: 0; padding: 0; display: grid; gap: 0.6rem; }
+.category-ticks { border: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.25rem 1rem; }
 .choice {
   display: flex; flex-direction: column; gap: 0.15rem; font-weight: 500; cursor: pointer;
   border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.85rem 1rem 0.85rem 2.6rem; position: relative; background: var(--surface-0);

@@ -1,3 +1,4 @@
+import type { BudgetRules } from "./budget-group";
 import type { ChallengeType } from "./challenge";
 import type { Appearance } from "./appearance";
 import type { HustleProfile, HustleSuggestion, OnboardingStep } from "./onboarding";
@@ -75,6 +76,16 @@ export interface GroupSummary {
   memberCount: number;
   /** Members log expenses and the leaderboard ranks by profit. */
   trackExpenses: boolean;
+  /** Budget challenges only: what counts and the budget. */
+  budgetRules?: BudgetRules;
+}
+
+/** A budget challenge as its members see it (docs/BUDGET_CHALLENGE.md §5, §9). */
+export interface BudgetGroupView {
+  /** Every member's budget amount for the rules' period. Always visible to the group. */
+  budgets: Record<string, number>;
+  /** Budgets are fixed: the challenge has started (late joiners set theirs when joining). */
+  budgetsLocked: boolean;
 }
 
 export interface GroupDetail extends GroupSummary {
@@ -82,6 +93,8 @@ export interface GroupDetail extends GroupSummary {
   ownerId: string;
   members: GroupMember[];
   customCategories: Category[];
+  /** Budget challenges only. */
+  budgetView?: BudgetGroupView;
   /** Only returned to the owner. */
   inviteCode?: string;
 }

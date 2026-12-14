@@ -1,3 +1,4 @@
+import { validateBudgetRules, type NewBudgetRules } from "./budget-group";
 import { parseNewChallengeType, type ChallengeType } from "./challenge";
 import { isKnownCategory, type Category } from "./categories";
 import { validateAmountCents } from "./money";
@@ -65,6 +66,8 @@ export interface GroupInput {
   endDate: string;
   /** When true, members log expenses and the leaderboard ranks by profit (earned - spent). */
   trackExpenses: boolean;
+  /** Budget challenges only: what counts and the budget (shared/budget-group.ts). */
+  budget?: NewBudgetRules;
 }
 
 export function validateGroupInput(raw: unknown, today: string): Result<GroupInput> {
@@ -89,6 +92,11 @@ export function validateGroupInput(raw: unknown, today: string): Result<GroupInp
   }
   const end = computeGroupEndDate(startDate, d as GroupDuration);
   if (!end.ok) return end;
+  if (type.value === "budget") {
+    const budget = validateBudgetRules(r.budget);
+    if (!budget.ok) return budget;
+    return ok({ type: type.value, name, description, startDate, endDate: end.value, trackExpenses: false, budget: budget.value });
+  }
   return ok({ type: type.value, name, description, startDate, endDate: end.value, trackExpenses: r.trackExpenses === true });
 }
 

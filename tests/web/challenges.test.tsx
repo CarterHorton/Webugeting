@@ -24,8 +24,14 @@ const winter: GroupDetail = {
   customCategories: [], inviteCode: "invite-1",
 };
 
-/** A tiny stand-in for the API: one hustle group, and it records what the create flow posts. */
-function fakeServer() {
+const noTakeout: GroupDetail = {
+  ...winter, id: "g3", type: "budget", name: "No-Takeout Month", inviteCode: undefined,
+  budgetRules: { whatCounts: "non-essentials", categoryIds: [], mode: "shared", period: "month", amountCents: 30_000 },
+  budgetView: { budgets: { u1: 30_000 }, budgetsLocked: true },
+};
+
+/** A tiny stand-in for the API: one hustle group (plus `extra`), and it records what the create flow posts. */
+function fakeServer(extra: GroupDetail[] = []) {
   const posted: unknown[] = [];
   vi.stubGlobal(
     "fetch",
@@ -36,8 +42,10 @@ function fakeServer() {
         posted.push(JSON.parse(String(init.body)));
         return reply({ ...winter, id: "g2" }, 201);
       }
-      if (url === "/api/groups") return reply([winter]);
+      if (url === "/api/groups") return reply([winter, ...extra]);
       if (url === "/api/groups/g1" || url === "/api/groups/g2") return reply(winter);
+      const other = extra.find((g) => url === `/api/groups/${g.id}`);
+      if (other) return reply(other);
       if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [] });
       if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
       if (url.endsWith("/leaderboard")) return reply({ weeks: [], final: null });
@@ -66,10 +74,9 @@ describe("creating a challenge", () => {
     const { posted } = fakeServer();
     renderAt("/groups/new");
 
-    // Type: hustle can be picked; budget is shown but not yet available.
+    // Type: both types can be picked.
     expect(await screen.findByRole("heading", { name: /Choose a challenge type/ })).toBeTruthy();
-    expect((screen.getByRole("radio", { name: /Budget challenge/ }) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByText("Coming soon")).toBeTruthy();
+    expect((screen.getByRole("radio", { name: /Budget challenge/ }) as HTMLInputElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole("radio", { name: /Hustle challenge/ }));
     next();
 
@@ -104,6 +111,50 @@ describe("creating a challenge", () => {
     ]);
   });
 
+  it("sets up a budget challenge: what counts, the budget and its period", async () => {
+    const { posted } = fakeServer();
+    renderAt("/groups/new");
+    fireEvent.click(await screen.findByRole("radio", { name: /Budget challenge/ }));
+    next();
+    fireEvent.change(screen.getByLabelText("Challenge name"), { target: { value: "No-Takeout Month" } });
+    next();
+
+    // Rules: non-essentials and one shared budget are preselected.
+    expect((screen.getByRole("radio", { name: /Non-essentials only/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: /One budget for everyone/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: /Only the categories I tick/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Dining & takeout" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Coffee & snacks" }));
+    fireEvent.change(screen.getByLabelText("Budget amount"), { target: { value: "150" } });
+    fireEvent.change(screen.getByLabelText("Per"), { target: { value: "week" } });
+    next();
+
+    expect(screen.getByText("Everyone gets $150/week for Dining & takeout and Coffee & snacks; ranked by % left.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create challenge" }));
+    expect(await screen.findByLabelText("Invite link")).toBeTruthy();
+    expect(posted).toEqual([
+      expect.objectContaining({
+        type: "budget",
+        budget: { whatCounts: "custom", categoryIds: ["dining", "coffee"], mode: "shared", period: "week", amountCents: 15_000 },
+      }),
+    ]);
+  });
+
+  it("asks for the owner's own budget when everyone sets their own, and needs an amount", async () => {
+    fakeServer();
+    renderAt("/groups/new");
+    fireEvent.click(await screen.findByRole("radio", { name: /Budget challenge/ }));
+    next();
+    fireEvent.change(screen.getByLabelText("Challenge name"), { target: { value: "No-Takeout Month" } });
+    next();
+    fireEvent.click(screen.getByRole("radio", { name: /Everyone sets their own/ }));
+    next();
+    expect(screen.getByRole("alert").textContent).toBe("Enter an amount like 25 or 25.50");
+    fireEvent.change(screen.getByLabelText("Your budget"), { target: { value: "80" } });
+    next();
+    expect(screen.getByText("Everyone sets their own monthly budget for non-essentials; ranked by % left.")).toBeTruthy();
+  });
+
   it("keeps you on Basics until the name and length are valid", async () => {
     fakeServer();
     renderAt("/groups/new");
@@ -117,6 +168,14 @@ describe("creating a challenge", () => {
 });
 
 describe("challenge type labels", () => {
+  it("offers only hustle challenges when logging earnings", async () => {
+    fakeServer([noTakeout]);
+    renderAt("/dashboard");
+    const toward = (await screen.findByText("Count it toward")).closest("fieldset") as HTMLElement;
+    expect(toward.textContent).toContain("Winter Hustle");
+    expect(toward.textContent).not.toContain("No-Takeout Month");
+  });
+
   it("labels groups as Hustle challenges in the dashboard list", async () => {
     fakeServer();
     renderAt("/dashboard");

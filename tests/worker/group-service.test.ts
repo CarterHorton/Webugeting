@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import type { NewBudgetRules } from "../../shared/budget-group";
 import { GroupService, groupStatus } from "../../worker/src/services/group-service";
 import { AppError } from "../../worker/src/errors";
 import { makeStore } from "./helpers";
@@ -53,7 +54,8 @@ describe("GroupService", () => {
     it("keeps the type chosen at creation", async () => {
       const bg = new GroupService((await makeStore()).store);
       const base = { id: "g9", name: "No-Takeout Month", description: "", startDate: "2026-12-01", endDate: "2026-12-29", inviteCode: "invite-9", owner: alice, now: created };
-      expect((await bg.create({ ...base, type: "budget" })).type).toBe("budget");
+      const budget = { rules: { whatCounts: "non-essentials", categoryIds: [], mode: "shared", period: "month", amountCents: 30_000 }, ownerBudgetCents: 30_000 } satisfies NewBudgetRules;
+      expect((await bg.create({ ...base, type: "budget", budget })).type).toBe("budget");
       expect((await bg.detail(alice.userId, created)).type).toBe("budget");
       expect((await bg.invitePreview("invite-9", created)).type).toBe("budget");
       expect((await g.summary(created)).type).toBe("hustle");

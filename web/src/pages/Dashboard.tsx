@@ -83,7 +83,7 @@ export function Dashboard() {
       </div>
 
       <div className="grid">
-        <EntryForm groups={details} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
+        <EntryForm groups={details.filter((d) => d.type === "hustle")} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
 
         <section className="card">
           <div className="row spread">

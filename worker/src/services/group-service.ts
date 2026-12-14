@@ -1,3 +1,4 @@
+import type { BudgetRules, NewBudgetRules } from "../../../shared/budget-group";
 import { validateCustomCategory, type Category } from "../../../shared/categories";
 import { challengeTypeOf, type ChallengeType } from "../../../shared/challenge";
 import { buildWeeklySnapshot, metricFor, removeFromSnapshot, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
@@ -6,6 +7,7 @@ import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupStatus, Gr
 import { GROUP_MAX_MEMBERS, slidingWindow, validateChatText, validateEntryInput } from "../../../shared/validation";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
+import { BudgetGroupService } from "./budget-group-service";
 
 export interface GroupMeta {
   id: string;
@@ -23,6 +25,8 @@ export interface GroupMeta {
   lastPublishedWeek: string | null;
   /** Missing on groups created before the setting existed (= false). */
   trackExpenses?: boolean;
+  /** Budget challenges only (services/budget-group-service.ts). */
+  budget?: BudgetRules;
 }
 
 export interface NewGroup {
@@ -35,6 +39,8 @@ export interface NewGroup {
   inviteCode: string;
   owner: { userId: string; username: string };
   trackExpenses?: boolean;
+  /** Required for budget challenges. */
+  budget?: NewBudgetRules;
   now: number;
 }
 
@@ -70,8 +76,12 @@ export function groupStatus(meta: Pick<GroupMeta, "startDate" | "endDate" | "arc
 export class GroupService {
   /** Per-user chat send history; in memory is fine because it only throttles bursts. */
   private chatHistory = new Map<string, number[]>();
+  /** Budget-challenge rules, budgets, subcategories and spending (same store). */
+  readonly budget: BudgetGroupService;
 
-  constructor(private readonly store: EncryptedStore) {}
+  constructor(private readonly store: EncryptedStore) {
+    this.budget = new BudgetGroupService(store);
+  }
 
   private async meta(): Promise<GroupMeta> {
     const m = await this.store.get<GroupMeta>("meta");
@@ -107,6 +117,12 @@ export class GroupService {
       lastPublishedWeek: null,
       trackExpenses: g.trackExpenses === true,
     };
+    if (g.type === "budget") {
+      if (!g.budget) throw badRequest("Choose what counts and the budget");
+      meta.trackExpenses = false;
+      meta.budget = g.budget.rules;
+      await this.budget.init(g.owner.userId, g.budget);
+    }
     await this.store.put("meta", meta);
     await this.store.put("members", [{ userId: g.owner.userId, username: g.owner.username, role: "owner", joinedAt: g.now }]);
     await this.store.put("categories", []);
@@ -124,6 +140,7 @@ export class GroupService {
       endDate: meta.endDate,
       memberCount: members.length,
       trackExpenses: meta.trackExpenses === true,
+      ...(meta.budget ? { budgetRules: meta.budget } : {}),
     };
   }
 
@@ -136,6 +153,8 @@ export class GroupService {
       members,
       customCategories: (await this.store.get<Category[]>("categories")) ?? [],
     };
+    const budgetView = await this.budget.view(meta, members, now);
+    if (budgetView) detail.budgetView = budgetView;
     if (meta.ownerId === userId) detail.inviteCode = meta.inviteCode;
     return detail;
   }
@@ -235,6 +254,7 @@ export class GroupService {
     // so it must not block someone whose local date already reached the start; the
     // date-window + future-date checks below decide whether the entry's date is allowed.
     if (groupStatus(meta, now) === "archived") throw badRequest(`"${meta.name}" has ended and no longer accepts entries`);
+    if (challengeTypeOf(meta) === "budget") throw badRequest(`${meta.name} is a budget challenge: log spending on the Spending page`);
     const customCategories = (await this.store.get<Category[]>("categories")) ?? [];
     const v = validateEntryInput(raw, now, {
       customCategories,

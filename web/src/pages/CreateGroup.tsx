@@ -42,6 +42,13 @@ export function CreateGroup() {
     e.preventDefault();
     if (step === 0 && !kind) return setError("Choose a challenge type");
     if (step === 1) {
+      // Only the basics here: the rules come next. Hustle has no required rules, so it checks just these fields.
+      const v = validateGroupInput({ ...body, type: "hustle" }, today);
+      if (!v.ok) return setError(v.error);
+    }
+    if (step === 2) {
+      const ruleError = kind?.error?.(rules) ?? null;
+      if (ruleError) return setError(ruleError);
       const v = validateGroupInput(body, today);
       if (!v.ok) return setError(v.error);
     }

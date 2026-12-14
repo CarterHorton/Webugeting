@@ -41,11 +41,6 @@ describe("validateGroupInput", () => {
     expect(validateGroupInput({ ...base, type: 1 }, "2026-12-08").ok).toBe(false);
   });
 
-  it("does not create budget challenges yet", () => {
-    const base = { name: "No-Takeout Month", startDate: "2026-12-08", duration: { amount: 4, unit: "weeks" } };
-    expect(validateGroupInput({ ...base, type: "budget" }, "2026-12-08")).toEqual({ ok: false, error: "Budget challenges are coming soon" });
-  });
-
   it("accepts a start date of 'today' for users whose local date is behind UTC", () => {
     // 8pm Dec 7 in Chicago is already Dec 8 in UTC; the browser sends its local date.
     const r = validateGroupInput({ name: "Evening Group", startDate: "2026-12-07", duration: { amount: 3, unit: "weeks" } }, "2026-12-08");

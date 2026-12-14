@@ -8,9 +8,8 @@ export const CHALLENGE_TYPES: readonly ChallengeType[] = ["hustle", "budget"];
 /**
  * Types that can be created right now. The Worker refuses the rest (through
  * `validateGroupInput`) and the create flow shows them as "Coming soon".
- * Budget challenges join this list once their rules exist (docs/BUDGET_CHALLENGE.md, build step 5).
  */
-export const CREATABLE_CHALLENGE_TYPES: readonly ChallengeType[] = ["hustle"];
+export const CREATABLE_CHALLENGE_TYPES: readonly ChallengeType[] = ["hustle", "budget"];
 
 export const CHALLENGE_TYPE_LABEL: Record<ChallengeType, string> = {
   hustle: "Hustle challenge",
