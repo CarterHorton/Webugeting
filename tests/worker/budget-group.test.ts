@@ -63,3 +63,76 @@ describe("creating a budget challenge", () => {
     void bob;
   });
 });
+
+describe("budgets when joining", () => {
+  const beforeStart = at("2026-11-28T12:00:00Z");
+
+  it("asks each member for their own budget when the group uses personal budgets", async () => {
+    const g = await budgetGroup(personalRules, 12_500, "2026-12-01");
+    await expectAppError(g.join(bob, "invite-budget", beforeStart), 400, "Set your budget to join");
+    await expectAppError(g.join(bob, "invite-budget", beforeStart, 0), 400, "Budget: Amount must be greater than $0.00");
+    await g.join(bob, "invite-budget", beforeStart, 8_000);
+    expect((await g.detail(bob.userId, beforeStart)).budgetView?.budgets).toEqual({ [alice.userId]: 12_500, [bob.userId]: 8_000 });
+  });
+
+  it("asks through a friend's invite too", async () => {
+    const g = await budgetGroup(personalRules, 12_500);
+    await expectAppError(g.joinByFriendInvite(bob, alice.userId, beforeStart), 400, "Set your budget to join");
+    await g.joinByFriendInvite(bob, alice.userId, beforeStart, 9_900);
+    expect((await g.detail(bob.userId, beforeStart)).budgetView?.budgets[bob.userId]).toBe(9_900);
+  });
+
+  it("gives everyone the shared budget, whatever a joiner sends", async () => {
+    const g = await budgetGroup(sharedRules, 30_000);
+    await g.join(bob, "invite-budget", beforeStart, 1);
+    expect((await g.detail(bob.userId, beforeStart)).budgetView?.budgets[bob.userId]).toBe(30_000);
+  });
+
+  it("lets members change their budget until the challenge starts, then locks it", async () => {
+    const g = await budgetGroup(personalRules, 12_500);
+    await g.join(bob, "invite-budget", beforeStart, 8_000);
+    await g.setMyBudget(bob.userId, 7_000, beforeStart);
+    expect((await g.detail(bob.userId, beforeStart)).budgetView?.budgets[bob.userId]).toBe(7_000);
+    expect((await g.detail(bob.userId, created)).budgetView?.budgetsLocked).toBe(true);
+    await expectAppError(g.setMyBudget(bob.userId, 90_000, created), 400, "Budgets are locked once the challenge starts");
+  });
+
+  it("locks a late joiner's budget as they join", async () => {
+    const g = await budgetGroup(personalRules, 12_500);
+    const late = at("2026-12-09T12:00:00Z");
+    await g.join(bob, "invite-budget", late, 8_000);
+    await expectAppError(g.setMyBudget(bob.userId, 90_000, late), 400, "Budgets are locked once the challenge starts");
+  });
+
+  it("refuses a personal budget in a shared-budget group", async () => {
+    const g = await budgetGroup(sharedRules, 30_000);
+    await expectAppError(g.setMyBudget(alice.userId, 1_000, beforeStart), 400, "This challenge has one budget for everyone");
+  });
+});
+
+describe("changing the rules", () => {
+  const beforeStart = at("2026-11-28T12:00:00Z");
+
+  it("lets the owner change the shared budget and period until the start", async () => {
+    const g = await budgetGroup(sharedRules, 30_000);
+    expect((await g.updateBudgetRules(alice.userId, { amountCents: 25_000, period: "week" }, beforeStart)).budgetRules).toMatchObject({
+      amountCents: 25_000,
+      period: "week",
+    });
+    await expectAppError(g.updateBudgetRules(alice.userId, { amountCents: 99_000 }, created), 400, "Budgets are locked once the challenge starts");
+  });
+
+  it("lets only the owner change rules, and never the budget type", async () => {
+    const g = await budgetGroup(sharedRules, 30_000);
+    await g.join(bob, "invite-budget", beforeStart);
+    await expectAppError(g.updateBudgetRules(bob.userId, { whatCounts: "everything" }, beforeStart), 403);
+    await expectAppError(g.updateBudgetRules(alice.userId, { mode: "personal" }, beforeStart), 400, "The budget type can't change after creation");
+  });
+
+  it("lets the owner change what counts before any spending arrives", async () => {
+    const g = await budgetGroup(sharedRules, 30_000);
+    const s = await g.updateBudgetRules(alice.userId, { whatCounts: "custom", categoryIds: ["dining"] }, created);
+    expect(s.budgetRules).toMatchObject({ whatCounts: "custom", categoryIds: ["dining"] });
+    expect((await g.detail(alice.userId, created)).budgetView?.rulesLocked).toBe(false);
+  });
+});

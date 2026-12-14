@@ -86,6 +86,8 @@ export interface BudgetGroupView {
   budgets: Record<string, number>;
   /** Budgets are fixed: the challenge has started (late joiners set theirs when joining). */
   budgetsLocked: boolean;
+  /** What counts and subcategory settings are fixed: the group's first spending data arrived. */
+  rulesLocked: boolean;
 }
 
 export interface GroupDetail extends GroupSummary {

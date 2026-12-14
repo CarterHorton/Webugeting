@@ -106,3 +106,38 @@ export function budgetRulesSentence(rules: BudgetRules): string {
       : `Everyone sets their own ${ADJECTIVE[rules.period]} budget`;
   return `${who} for ${whatCountsPhrase(rules)}; ranked by % left.`;
 }
+
+export const BUDGETS_LOCKED = "Budgets are locked once the challenge starts";
+export const WHAT_COUNTS_LOCKED = "What counts is locked once spending has been logged";
+
+/**
+ * The owner changing the rules after creation. What counts may change until the group's first
+ * spending data arrives; the shared amount and the period until the challenge starts. The
+ * budget type (shared / personal) never changes: members' own budgets depend on it.
+ */
+export function applyBudgetRulesPatch(
+  current: BudgetRules,
+  raw: unknown,
+  locks: { rulesLocked: boolean; budgetsLocked: boolean },
+): Result<BudgetRules> {
+  if (!raw || typeof raw !== "object") return err("Nothing to update");
+  const p = raw as Record<string, unknown>;
+  if (p.mode !== undefined && p.mode !== current.mode) return err("The budget type can't change after creation");
+  const countsChange = p.whatCounts !== undefined || p.categoryIds !== undefined;
+  const budgetChange = p.amountCents !== undefined || p.period !== undefined;
+  if (!countsChange && !budgetChange) return err("Nothing to update");
+  if (countsChange && locks.rulesLocked) return err(WHAT_COUNTS_LOCKED);
+  if (budgetChange && locks.budgetsLocked) return err(BUDGETS_LOCKED);
+  if (current.mode === "personal" && p.amountCents !== undefined) return err("Members set their own budgets in this challenge");
+  const whatCounts = p.whatCounts ?? current.whatCounts;
+  const merged = {
+    whatCounts,
+    categoryIds: p.categoryIds ?? (whatCounts === "custom" ? current.categoryIds : []),
+    mode: current.mode,
+    period: p.period ?? current.period,
+    // Personal mode has no shared amount; any valid placeholder passes validation and is dropped.
+    amountCents: current.mode === "shared" ? (p.amountCents ?? current.amountCents) : 1,
+  };
+  const v = validateBudgetRules(merged);
+  return v.ok ? ok(v.value.rules) : v;
+}

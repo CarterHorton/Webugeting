@@ -27,6 +27,8 @@ export interface GroupMeta {
   trackExpenses?: boolean;
   /** Budget challenges only (services/budget-group-service.ts). */
   budget?: BudgetRules;
+  /** Budget challenges: when the first spending data arrived, which locks what counts. */
+  budgetDataAt?: number;
 }
 
 export interface NewGroup {
@@ -163,18 +165,30 @@ export class GroupService {
   async invitePreview(code: string, now: number): Promise<GroupSummary & { description: string }> {
     const meta = await this.meta();
     if (meta.inviteCode !== code) throw notFound("Invite link is invalid or has been replaced");
-    return { ...(await this.summary(now)), description: meta.description };
+    return this.preview(now);
   }
 
-  async join(user: UserRef, code: string, now: number): Promise<GroupSummary> {
+  /** The same, for someone a friend invited (the caller checked the invite). */
+  async preview(now: number): Promise<GroupSummary & { description: string }> {
+    return { ...(await this.summary(now)), description: (await this.meta()).description };
+  }
+
+  /** `budgetCents`: the joiner's own budget, required by budget challenges with personal budgets. */
+  async join(user: UserRef, code: string, now: number, budgetCents?: unknown): Promise<GroupSummary> {
     const [meta, members] = await Promise.all([this.meta(), this.members()]);
     if (meta.inviteCode !== code) throw notFound("Invite link is invalid or has been replaced");
     if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
     if (members.some((m) => m.userId === user.userId)) return this.summary(now);
     if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
+    await this.addMember(meta, members, user, now, budgetCents);
+    return this.summary(now);
+  }
+
+  private async addMember(meta: GroupMeta, members: GroupMember[], user: UserRef, now: number, budgetCents: unknown): Promise<void> {
+    const budget = this.budget.checkJoinBudget(meta, budgetCents);
     members.push({ userId: user.userId, username: user.username, role: "member", joinedAt: now });
     await this.store.put("members", members);
-    return this.summary(now);
+    await this.budget.saveJoinBudget(user.userId, budget);
   }
 
   /**
@@ -190,14 +204,13 @@ export class GroupService {
   }
 
   /** Joins through a friend's invite instead of the link. The inviter must still be a member. */
-  async joinByFriendInvite(user: UserRef, inviterId: string, now: number): Promise<GroupSummary> {
+  async joinByFriendInvite(user: UserRef, inviterId: string, now: number, budgetCents?: unknown): Promise<GroupSummary> {
     const [meta, members] = await Promise.all([this.meta(), this.members()]);
     if (members.some((m) => m.userId === user.userId)) return this.summary(now);
     if (!members.some((m) => m.userId === inviterId)) throw badRequest("The friend who invited you has left this challenge");
     if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
     if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
-    members.push({ userId: user.userId, username: user.username, role: "member", joinedAt: now });
-    await this.store.put("members", members);
+    await this.addMember(meta, members, user, now, budgetCents);
     return this.summary(now);
   }
 
@@ -233,6 +246,23 @@ export class GroupService {
     meta.trackExpenses = trackExpenses;
     await this.store.put("meta", meta);
     return this.summary(now);
+  }
+
+  // ----- budget challenges (services/budget-group-service.ts) -----
+
+  /** Owner-only: what counts (until the first spending data), the shared amount and period (until the start). */
+  async updateBudgetRules(userId: string, raw: unknown, now: number): Promise<GroupSummary> {
+    const { meta } = await this.requireMember(userId);
+    if (meta.ownerId !== userId) throw forbidden("Only the group owner can change the rules");
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    await this.store.put("meta", this.budget.updateRules(meta, raw, now));
+    return this.summary(now);
+  }
+
+  /** A member's own budget, in personal mode, until the challenge starts. */
+  async setMyBudget(userId: string, raw: unknown, now: number): Promise<void> {
+    const { meta } = await this.requireMember(userId);
+    await this.budget.setMyBudget(meta, userId, raw, now);
   }
 
   /** Any member may add a category (see QUESTIONS.md). */

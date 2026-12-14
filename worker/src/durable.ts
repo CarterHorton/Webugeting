@@ -320,7 +320,8 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
   async summary(now: number) { return capture(async () => (await this.service()).summary(now)); }
   async detail(userId: string, now: number) { return capture(async () => (await this.service()).detail(userId, now)); }
   async invitePreview(code: string, now: number) { return capture(async () => (await this.service()).invitePreview(code, now)); }
-  async join(u: UserRef, code: string, now: number) { return capture(async () => (await this.service()).join(u, code, now)); }
+  async join(u: UserRef, code: string, now: number, budgetCents?: unknown) { return capture(async () => (await this.service()).join(u, code, now, budgetCents)); }
+  async preview(now: number) { return capture(async () => (await this.service()).preview(now)); }
   async leave(userId: string) {
     return capture(async () => {
       await (await this.service()).leave(userId);
@@ -335,9 +336,11 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
   async checkFriendInvite(inviterId: string, targetId: string, now: number) {
     return capture(async () => (await this.service()).checkFriendInvite(inviterId, targetId, now));
   }
-  async joinByFriendInvite(u: UserRef, inviterId: string, now: number) {
-    return capture(async () => (await this.service()).joinByFriendInvite(u, inviterId, now));
+  async joinByFriendInvite(u: UserRef, inviterId: string, now: number, budgetCents?: unknown) {
+    return capture(async () => (await this.service()).joinByFriendInvite(u, inviterId, now, budgetCents));
   }
+  async updateBudgetRules(userId: string, raw: unknown, now: number) { return capture(async () => (await this.service()).updateBudgetRules(userId, raw, now)); }
+  async setMyBudget(userId: string, raw: unknown, now: number) { return capture(async () => (await this.service()).setMyBudget(userId, raw, now)); }
   /** Account deletion: see GroupService.purgeUser. Wipes the object entirely if nobody is left. */
   async purgeUser(userId: string) {
     return capture(async () => {

@@ -1,16 +1,23 @@
-import type { NewBudgetRules } from "../../../shared/budget-group";
+import {
+  applyBudgetRulesPatch,
+  BUDGETS_LOCKED,
+  validateBudgetAmount,
+  type BudgetRules,
+  type NewBudgetRules,
+} from "../../../shared/budget-group";
 import { toIsoDate } from "../../../shared/time";
 import type { BudgetGroupView, GroupMember } from "../../../shared/types";
+import { badRequest } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 import type { GroupMeta } from "./group-service";
 
 /**
  * The budget-challenge half of a GroupDO (docs/BUDGET_CHALLENGE.md §3-7), over the same
- * encrypted store as GroupService, which owns membership and calls in here.
+ * encrypted store as GroupService, which owns membership and access checks and calls in here.
  *
  * Storage keys (ids and dates only):
- * - `meta.budget`   the rules (in the group's meta record)
- * - `budgets`       personal mode: userId → that member's budget amount in cents
+ * - `meta.budget`, `meta.budgetDataAt`  the rules, and when the first spending data arrived (in the group's meta record)
+ * - `budgets`                           personal mode: userId → that member's budget amount in cents
  */
 export class BudgetGroupService {
   constructor(private readonly store: EncryptedStore) {}
@@ -33,11 +40,50 @@ export class BudgetGroupService {
       const amount = rules.mode === "shared" ? rules.amountCents : personal[m.userId];
       if (typeof amount === "number") budgets[m.userId] = amount;
     }
-    return { budgets, budgetsLocked: budgetsLocked(meta, now) };
+    return { budgets, budgetsLocked: budgetsLocked(meta, now), rulesLocked: rulesLocked(meta) };
+  }
+
+  /**
+   * Checked before someone joins. Personal mode needs their budget, which is saved with
+   * `saveJoinBudget` once they are a member. Shared mode ignores whatever was sent.
+   */
+  checkJoinBudget(meta: GroupMeta, raw: unknown): number | null {
+    if (meta.budget?.mode !== "personal") return null;
+    if (raw === undefined || raw === null) throw badRequest("Set your budget to join");
+    const v = validateBudgetAmount(raw);
+    if (!v.ok) throw badRequest(v.error);
+    return v.value;
+  }
+
+  async saveJoinBudget(userId: string, cents: number | null): Promise<void> {
+    if (cents === null) return;
+    await this.store.put("budgets", { ...(await this.personalBudgets()), [userId]: cents });
+  }
+
+  /** A member changing their own budget: personal mode, before the start, and not as a late joiner. */
+  async setMyBudget(meta: GroupMeta, userId: string, raw: unknown, now: number): Promise<void> {
+    if (meta.budget?.mode !== "personal") throw badRequest("This challenge has one budget for everyone");
+    if (budgetsLocked(meta, now)) throw badRequest(BUDGETS_LOCKED);
+    const v = validateBudgetAmount(raw);
+    if (!v.ok) throw badRequest(v.error);
+    await this.saveJoinBudget(userId, v.value);
+  }
+
+  /** Owner-only (checked by the caller). Returns the meta with the new rules; the caller stores it. */
+  updateRules(meta: GroupMeta, raw: unknown, now: number): GroupMeta {
+    if (!meta.budget) throw badRequest("This isn't a budget challenge");
+    const r = applyBudgetRulesPatch(meta.budget, raw, { rulesLocked: rulesLocked(meta), budgetsLocked: budgetsLocked(meta, now) });
+    if (!r.ok) throw badRequest(r.error);
+    return { ...meta, budget: r.value satisfies BudgetRules };
   }
 }
 
 /** Budgets lock when the challenge starts (UTC date); late joiners set theirs once, when joining. */
 export function budgetsLocked(meta: Pick<GroupMeta, "startDate">, now: number): boolean {
   return toIsoDate(now) >= meta.startDate;
+}
+
+/** What counts (and subcategory settings) lock at the group's first spending data. */
+export function rulesLocked(meta: Pick<GroupMeta, "budgetDataAt">): boolean {
+  return meta.budgetDataAt !== undefined;
 }

@@ -27,11 +27,16 @@ const winter: GroupDetail = {
 const noTakeout: GroupDetail = {
   ...winter, id: "g3", type: "budget", name: "No-Takeout Month", inviteCode: undefined,
   budgetRules: { whatCounts: "non-essentials", categoryIds: [], mode: "shared", period: "month", amountCents: 30_000 },
-  budgetView: { budgets: { u1: 30_000 }, budgetsLocked: true },
+  budgetView: { budgets: { u1: 30_000 }, budgetsLocked: true, rulesLocked: false },
+};
+
+const ownBudgets: GroupDetail = {
+  ...noTakeout, id: "g4", name: "Own Budgets", ownerId: "u2",
+  budgetRules: { whatCounts: "non-essentials", categoryIds: [], mode: "personal", period: "week", amountCents: null },
 };
 
 /** A tiny stand-in for the API: one hustle group (plus `extra`), and it records what the create flow posts. */
-function fakeServer(extra: GroupDetail[] = []) {
+function fakeServer(extra: GroupDetail[] = [], social: Record<string, unknown> = {}) {
   const posted: unknown[] = [];
   vi.stubGlobal(
     "fetch",
@@ -46,7 +51,13 @@ function fakeServer(extra: GroupDetail[] = []) {
       if (url === "/api/groups/g1" || url === "/api/groups/g2") return reply(winter);
       const other = extra.find((g) => url === `/api/groups/${g.id}`);
       if (other) return reply(other);
-      if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [] });
+      if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [], ...social });
+      if (url === "/api/invites/code-4") return reply({ ...ownBudgets, description: "" });
+      if (url === "/api/me/group-invites/g4" && init?.method === "GET") return reply({ ...ownBudgets, description: "" });
+      if (url === "/api/invites/code-4/join" || url === "/api/me/group-invites/g4/accept") {
+        posted.push(JSON.parse(String(init?.body)));
+        return reply(ownBudgets);
+      }
       if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
       if (url.endsWith("/leaderboard")) return reply({ weeks: [], final: null });
       if (url === "/api/me/onboarding") return reply({ error: "Not found" }, 404);
@@ -188,5 +199,32 @@ describe("challenge type labels", () => {
     renderAt("/groups/g1");
     const heading = await screen.findByRole("heading", { level: 1, name: /Winter Hustle/ });
     expect(heading.parentElement?.textContent).toContain("Hustle challenge");
+  });
+});
+
+describe("joining a budget challenge", () => {
+  it("shows the challenge type and rules on the invite page and asks for your own budget", async () => {
+    const { posted } = fakeServer([ownBudgets]);
+    renderAt("/join/code-4");
+    expect(await screen.findByText(/Budget challenge/)).toBeTruthy();
+    expect(screen.getByText("Everyone sets their own weekly budget for non-essentials; ranked by % left.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Join challenge" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter an amount like 25 or 25.50");
+    expect(posted).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Your budget per week"), { target: { value: "80" } });
+    fireEvent.click(screen.getByRole("button", { name: "Join challenge" }));
+    expect(await screen.findByRole("heading", { level: 1, name: /Own Budgets/ })).toBeTruthy();
+    expect(posted).toEqual([{ budgetCents: 8_000 }]);
+  });
+
+  it("asks for your budget before joining through a friend's invite", async () => {
+    const invite = { groupId: "g4", groupName: "Own Budgets", fromUserId: "u2", fromUsername: "bob", at: 0 };
+    const { posted } = fakeServer([ownBudgets], { groupInvites: [invite] });
+    renderAt("/dashboard");
+    fireEvent.click(await screen.findByRole("button", { name: "Join" }));
+    fireEvent.change(await screen.findByLabelText("Your budget per week"), { target: { value: "45.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Join with this budget" }));
+    expect(await screen.findByRole("heading", { level: 1, name: /Own Budgets/ })).toBeTruthy();
+    expect(posted).toEqual([{ budgetCents: 4_550 }]);
   });
 });

@@ -845,6 +845,21 @@ router.on("PATCH", "/api/groups/:id", async (ctx, params) => {
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).setTrackExpenses(s.userId, body.trackExpenses, ctx.now)));
 });
 
+/** Budget challenges: the owner changes what counts (until the first spending) or the shared budget (until the start). */
+router.on("PATCH", "/api/groups/:id/budget", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).updateBudgetRules(s.userId, body, ctx.now)));
+});
+
+/** Budget challenges with personal budgets: your own budget, until the challenge starts. */
+router.on("PUT", "/api/groups/:id/my-budget", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  await unwrap(groupObj(ctx.env, requireId(params, "id")).setMyBudget(s.userId, body.amountCents, ctx.now));
+  return json({ ok: true });
+});
+
 router.on("POST", "/api/groups/:id/leave", async (ctx, params) => {
   const s = await requireSession(ctx);
   const id = requireId(params, "id");
@@ -928,7 +943,8 @@ router.on("POST", "/api/invites/:code/join", async (ctx, params) => {
   const s = await requireSession(ctx);
   const code = params.code ?? "";
   const id = await groupForInvite(ctx.env, code);
-  const summary = await unwrap(groupObj(ctx.env, id).join(s, code, ctx.now));
+  const body = await readJson(ctx.request);
+  const summary = await unwrap(groupObj(ctx.env, id).join(s, code, ctx.now, body.budgetCents));
   await unwrap(userObj(ctx.env, s.userId).addGroup({ id, name: summary.name }));
   return json(summary);
 });
@@ -955,10 +971,19 @@ router.on("POST", "/api/me/group-invites/:groupId/accept", async (ctx, params) =
   const groupId = requireId(params, "groupId");
   const user = userObj(ctx.env, s.userId);
   const invite = await unwrap(user.getGroupInvite(groupId));
-  const summary = await unwrap(groupObj(ctx.env, groupId).joinByFriendInvite(me(s), invite.fromUserId, ctx.now));
+  const body = await readJson(ctx.request);
+  const summary = await unwrap(groupObj(ctx.env, groupId).joinByFriendInvite(me(s), invite.fromUserId, ctx.now, body.budgetCents));
   await unwrap(user.addGroup({ id: groupId, name: summary.name }));
   await unwrap(user.removeGroupInvite(groupId));
   return json(summary);
+});
+
+/** What a friend invited you to (type, rules), so the join button can ask for your budget first. */
+router.on("GET", "/api/me/group-invites/:groupId", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const groupId = requireId(params, "groupId");
+  await unwrap(userObj(ctx.env, s.userId).getGroupInvite(groupId));
+  return json(await unwrap(groupObj(ctx.env, groupId).preview(ctx.now)));
 });
 
 router.on("DELETE", "/api/me/group-invites/:groupId", async (ctx, params) => {
