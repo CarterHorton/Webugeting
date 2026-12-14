@@ -28,10 +28,18 @@ export interface RankedRow {
 export function rankMembers(members: readonly MemberRef[], totals: ReadonlyMap<string, number>): RankedRow[] {
   const rows = members.map((m) => ({ userId: m.userId, username: m.username, totalCents: totals.get(m.userId) ?? 0 }));
   rows.sort((a, b) => b.totalCents - a.totalCents || a.username.localeCompare(b.username));
-  const ranked: RankedRow[] = [];
-  rows.forEach((row, i) => {
+  return competitionRanks(rows, (a, b) => a.totalCents === b.totalCents);
+}
+
+/**
+ * Assigns "1224" ranks to rows already sorted best first: a row tied with the one before it
+ * shares its rank, and the next untied row's rank skips past the tie.
+ */
+export function competitionRanks<T>(sorted: readonly T[], tied: (a: T, b: T) => boolean): (T & { rank: number })[] {
+  const ranked: (T & { rank: number })[] = [];
+  sorted.forEach((row, i) => {
     const prev = ranked[i - 1];
-    const rank = prev && prev.totalCents === row.totalCents ? prev.rank : i + 1;
+    const rank = prev && tied(prev, row) ? prev.rank : i + 1;
     ranked.push({ rank, ...row });
   });
   return ranked;
