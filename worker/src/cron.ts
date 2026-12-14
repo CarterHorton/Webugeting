@@ -1,5 +1,5 @@
 import type { EmailMessage } from "./email";
-import { weeklyLeaderEmail } from "./email";
+import { budgetLeaderEmail, weeklyLeaderEmail } from "./email";
 import type { TickResult } from "./services/group-service";
 
 /**
@@ -68,13 +68,19 @@ export async function runDaily(deps: CronDeps, now: number): Promise<CronReport>
     try {
       const tick = await deps.tickGroup(groupId, now);
       report.groupsTicked++;
-      if (tick.published) {
+      const { published, budgetPublished } = tick;
+      const emailFor = published
+        ? (to: string) => weeklyLeaderEmail(to, tick.name, deps.groupUrl(groupId), published)
+        : budgetPublished
+          ? (to: string) => budgetLeaderEmail(to, tick.name, deps.groupUrl(groupId), budgetPublished)
+          : null;
+      if (emailFor) {
         report.snapshotsPublished++;
         for (const userId of tick.memberIds) {
           try {
             const contact = await deps.getNotificationEmail(userId);
             if (!contact) continue;
-            await deps.sendEmail(weeklyLeaderEmail(contact.email, tick.name, deps.groupUrl(groupId), tick.published));
+            await deps.sendEmail(emailFor(contact.email));
             report.emailsSent++;
           } catch (e) {
             report.errors.push(`email ${groupId}/${userId}: ${String(e)}`);

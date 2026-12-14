@@ -4,7 +4,8 @@ import { createSessionCookie, readSession } from "../../worker/src/auth/session"
 import { GoogleStrategy, LocalStrategy } from "../../worker/src/auth/strategies";
 import { hashPassword } from "../../worker/src/crypto/password";
 import { runDaily, type CronDeps } from "../../worker/src/cron";
-import { LogSender, ResendSender, emailSenderFor, googleOnlyResetEmail, passwordResetEmail, weeklyLeaderEmail } from "../../worker/src/email";
+import { buildBudgetSnapshot } from "../../shared/budget";
+import { LogSender, ResendSender, budgetLeaderEmail, emailSenderFor, googleOnlyResetEmail, passwordResetEmail, weeklyLeaderEmail, type EmailMessage } from "../../worker/src/email";
 import { assertSameOrigin, clientAddress, parseCookies, serializeCookie } from "../../worker/src/http";
 import { Router } from "../../worker/src/router";
 
@@ -175,7 +176,7 @@ describe("runDaily", () => {
       sent,
       publishGlobal: async () => {},
       listActiveGroups: async () => ["g1", "g2"],
-      tickGroup: async (id) => ({ name: id, published: id === "g1" ? snap : null, memberIds: ["u1", "u2"], done: id === "g2" }),
+      tickGroup: async (id) => ({ name: id, published: id === "g1" ? snap : null, budgetPublished: null, memberIds: ["u1", "u2"], done: id === "g2" }),
       retireGroup: async () => {},
       getNotificationEmail: async (u) => (u === "u1" ? { email: "a@x.co", username: "alice" } : null),
       sendEmail: async (m) => void sent.push(m.to),
@@ -195,6 +196,33 @@ describe("runDaily", () => {
     expect(r).toMatchObject({ groupsTicked: 2, snapshotsPublished: 1, emailsSent: 1, groupsRetired: 1, errors: [] });
   });
 
+  it("emails a budget group's leader and how far under budget they finished", async () => {
+    const member = (userId: string, username: string, days: [string, number][]) => ({
+      userId, username, dailyAllowanceCents: 1000, joinDate: "2026-12-01",
+      days: new Map(days.map(([d, c]) => [d, { countingCents: c, logged: true, checkIn: false }])),
+    });
+    const week = ["06", "07", "08", "09", "10", "11", "12"].map((d) => `2026-12-${d}`);
+    const window = { startDate: "2026-12-06", endDate: "2026-12-20" };
+    // Alice spent $46.20 of $70: 34% left. Bob spent $70 of $70: 0% left, so not a leader.
+    const snap = buildBudgetSnapshot("2026-12-06", [member("u1", "alice", week.map((d) => [d, 660])), member("u2", "bob", week.map((d) => [d, 1000]))], window, 1);
+    const messages: EmailMessage[] = [];
+    const d = deps({
+      listActiveGroups: async () => ["g3"],
+      tickGroup: async () => ({ name: "No-Takeout", published: null, budgetPublished: snap, memberIds: ["u1"], done: false }),
+      sendEmail: async (m) => void messages.push(m),
+    });
+    expect(await runDaily(d, 1)).toMatchObject({ snapshotsPublished: 1, emailsSent: 1 });
+    expect(messages[0]?.subject).toBe("No-Takeout: week of 2026-12-06 results");
+    expect(messages[0]?.text).toContain("@alice finished 34% under budget.");
+  });
+
+  it("says when a budget group's week had no leader", () => {
+    const over = { userId: "u2", username: "bob", dailyAllowanceCents: 1000, joinDate: "2026-12-07", days: new Map() };
+    const snap = buildBudgetSnapshot("2026-12-06", [over], { startDate: "2026-12-06", endDate: "2026-12-20" }, 1);
+    expect(budgetLeaderEmail("x@y.co", "<Savers>", "u", snap).text).toContain("No leader this week: everyone finished at or over budget.");
+    expect(budgetLeaderEmail("x@y.co", "<Savers>", "u", snap).html).not.toContain("<Savers>");
+  });
+
   it("keeps going when one group or the global job fails", async () => {
     const d = deps({
       publishGlobal: async () => {
@@ -202,7 +230,7 @@ describe("runDaily", () => {
       },
       tickGroup: async (id) => {
         if (id === "g1") throw new Error("bad group");
-        return { name: id, published: null, memberIds: [], done: false };
+        return { name: id, published: null, budgetPublished: null, memberIds: [], done: false };
       },
     });
     const r = await runDaily(d, 1);

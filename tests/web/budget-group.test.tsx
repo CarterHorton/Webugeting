@@ -140,4 +140,20 @@ describe("a budget challenge's group page", () => {
     expect(await screen.findByText("Your budget is $60/week.")).toBeTruthy();
     expect(sent).toEqual([["/api/groups/g3/my-budget", { amountCents: 6_000 }]]);
   });
+
+  it("shows the official weekly board with its leader line", async () => {
+    const row = (rank: number, userId: string, username: string, spentCents: number, pctLeft: number) =>
+      ({ rank, userId, username, budgetCents: 7_000, spentCents, pctLeft, daysLogged: 7, noSpendDays: 0 });
+    const snap: BudgetSnapshot = {
+      weekId: "2026-11-29", weekStart: "2026-12-06", weekEnd: "2026-12-05", publishedAt: 1,
+      weekly: [row(1, "u1", "alice", 4_620, 34), row(2, "u2", "bob", 7_000, 0)],
+      cumulative: [row(1, "u1", "alice", 4_620, 34), row(2, "u2", "bob", 7_000, 0)],
+      leaders: [{ userId: "u1", username: "alice" }], final: false,
+    };
+    fakeServer({ weeks: [snap], final: null });
+    renderAt("/groups/g3");
+    expect(await screen.findByText("@alice finished 34% under budget.")).toBeTruthy();
+    const board = screen.getByRole("table", { name: "That week" });
+    expect(within(board).getAllByRole("row")).toHaveLength(3);
+  });
 });

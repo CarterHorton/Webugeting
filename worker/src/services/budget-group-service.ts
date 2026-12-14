@@ -1,5 +1,7 @@
+import { buildBudgetSnapshot, removeFromBudgetSnapshot, type BudgetMember, type BudgetSnapshot } from "../../../shared/budget";
 import {
   applyBudgetRulesPatch,
+  budgetMembers,
   BUDGETS_LOCKED,
   validateBudgetAmount,
   isEmptySpendingDay,
@@ -27,6 +29,7 @@ import type { GroupMeta } from "./group-service";
  * - `subcats`                           group subcategories (one list)
  * - `bday:<userId>:<date>`              one member's day as this group sees it (`GroupSpendingDay`):
  *                                       counting totals, logged / check-in, and their shared entries
+ * - `bsnap:<weekId>`, `bfinal`          published budget boards (scores only) and the final results
  */
 export class BudgetGroupService {
   constructor(private readonly store: EncryptedStore) {}
@@ -160,6 +163,41 @@ export class BudgetGroupService {
     }
     feed.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
     return { days, feed };
+  }
+
+  // ----- official boards (GroupService.tick) -----
+
+  /** Every member with a budget, ready to score from the stored days. */
+  async scoringMembers(meta: GroupMeta, members: readonly GroupMember[]): Promise<BudgetMember[]> {
+    if (!meta.budget) return [];
+    const view = await this.view(meta, members, 0);
+    const days = (await this.spending(members)).days;
+    return budgetMembers(members, view?.budgets ?? {}, meta.budget.period, { startDate: meta.startDate, endDate: meta.endDate }, days);
+  }
+
+  /** Freezes week `weekId` (every day in it is now past and locked), or the final results. */
+  async publish(meta: GroupMeta, scoring: readonly BudgetMember[], weekId: string, now: number, final: boolean): Promise<BudgetSnapshot> {
+    const snap = buildBudgetSnapshot(weekId, scoring, { startDate: meta.startDate, endDate: meta.endDate }, now, final);
+    await this.store.put(final ? "bfinal" : `bsnap:${weekId}`, snap);
+    return snap;
+  }
+
+  async snapshots(): Promise<{ weeks: BudgetSnapshot[]; final: BudgetSnapshot | null }> {
+    const weeks = (await this.store.list<BudgetSnapshot>({ prefix: "bsnap:", reverse: true })).map(([, s]) => s);
+    return { weeks, final: (await this.store.get<BudgetSnapshot>("bfinal")) ?? null };
+  }
+
+  /** Account deletion: their days, budget and rows in published boards go; the rest are re-ranked. */
+  async purgeUser(userId: string): Promise<void> {
+    for (const [key] of await this.store.list<unknown>({ prefix: `bday:${userId}:` })) await this.store.delete(key);
+    for (const [key, snap] of await this.store.list<BudgetSnapshot>({ prefix: "bsnap:" })) await this.store.put(key, removeFromBudgetSnapshot(snap, userId));
+    const final = await this.store.get<BudgetSnapshot>("bfinal");
+    if (final) await this.store.put("bfinal", removeFromBudgetSnapshot(final, userId));
+    const budgets = await this.store.get<Record<string, number>>("budgets");
+    if (budgets && userId in budgets) {
+      const { [userId]: _gone, ...rest } = budgets;
+      await this.store.put("budgets", rest);
+    }
   }
 
   /** Owner-only (checked by the caller). Returns the meta with the new rules; the caller stores it. */

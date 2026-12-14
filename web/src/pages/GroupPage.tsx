@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { categoryLabel, type Category } from "../../../shared/categories";
 import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
+import { budgetLeaderLine, type BudgetSnapshot } from "../../../shared/budget";
 import { budgetAmountPhrase, budgetRulesSentence, countingIds, subcategoryCounts, type GroupSubcategory } from "../../../shared/budget-group";
 import { CHALLENGE_TYPE_LABEL } from "../../../shared/challenge";
 import { SPENDING_CATEGORIES, spendingCategoryLabel, type SpendingCategoryId } from "../../../shared/spending-categories";
@@ -152,10 +153,46 @@ function LeaderboardTab({ group, entries, myId }: { group: GroupDetail; entries:
 /** Budget challenges: the live board, this week or the whole challenge so far (unofficial until Sunday). */
 function BudgetLeaderboardTab({ group, spending, myId }: { group: GroupDetail; spending: GroupSpendingData; myId: string }) {
   const [board, setBoard] = useState<"week" | "challenge">("week");
+  const [data, setData] = useState<{ weeks: BudgetSnapshot[]; final: BudgetSnapshot | null } | null>(null);
+  const [selected, setSelected] = useState(0);
   const today = localToday();
   const live = liveBudgetBoards(group, spending, today);
+
+  useEffect(() => {
+    api<{ weeks: BudgetSnapshot[]; final: BudgetSnapshot | null }>(`/groups/${group.id}/leaderboard`).then(setData, () => setData({ weeks: [], final: null }));
+  }, [group.id]);
+  const snap = data?.weeks[selected];
+
   return (
     <div className="grid">
+      {data?.final && (
+        <section className="card highlight">
+          <h2>Final results</h2>
+          <BudgetBoard rows={data.final.cumulative} caption="The whole challenge" rowKeyPrefix={`${group.id}:final`} highlightUserId={myId} />
+        </section>
+      )}
+      <section className="card">
+        <h2>Official weekly leaderboard</h2>
+        {!data ? (
+          <p className="muted">Loading…</p>
+        ) : !snap ? (
+          <p className="muted">The first leaderboard publishes Sunday at 09:00 UTC.</p>
+        ) : (
+          <>
+            <label>
+              Week{" "}
+              <select value={selected} onChange={(e) => setSelected(Number(e.target.value))}>
+                {data.weeks.map((w, i) => (
+                  <option key={w.weekId} value={i}>{w.weekStart} – {w.weekEnd}</option>
+                ))}
+              </select>
+            </label>
+            <p>{budgetLeaderLine(snap)}</p>
+            <BudgetBoard rows={snap.weekly} caption="That week" rowKeyPrefix={`${group.id}:${snap.weekId}`} highlightUserId={myId} />
+            <BudgetBoard rows={snap.cumulative} caption="Overall, through that week" rowKeyPrefix={`${group.id}:${snap.weekId}:overall`} highlightUserId={myId} />
+          </>
+        )}
+      </section>
       {group.status !== "archived" && (
         <section className="card">
           <h2>Live standings</h2>

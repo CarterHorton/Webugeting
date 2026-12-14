@@ -179,7 +179,7 @@ describe("the daily job's recurring index", () => {
       {
         publishGlobal: async () => {},
         listActiveGroups: async () => [],
-        tickGroup: async () => ({ name: "", published: null, memberIds: [], done: false }),
+        tickGroup: async () => ({ name: "", published: null, budgetPublished: null, memberIds: [], done: false }),
         retireGroup: async () => {},
         getNotificationEmail: async () => null,
         sendEmail: async () => {},

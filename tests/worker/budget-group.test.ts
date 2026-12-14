@@ -153,3 +153,83 @@ describe("group subcategories", () => {
     await expectAppError(g.addBudgetSubcategory(alice.userId, { label: "Boba", parentId: "coffee" }, created), 400);
   });
 });
+
+describe("weekly budget snapshots", () => {
+  // $70/week is $10/day; the challenge runs two weeks from Sunday Dec 6.
+  const weekly: BudgetRules = { ...sharedRules, period: "week", amountCents: 7_000 };
+  const midWeek = at("2026-12-09T12:00:00Z");
+  const day = (date: string, cents: number) => ({ date, cents: cents ? { coffee: cents } : {}, logged: true, checkIn: false, shared: [] });
+
+  async function twoWeeks() {
+    const { store, raw } = await makeStore("snap");
+    const g = new GroupService(store);
+    await g.create({
+      id: "g-budget", type: "budget", name: "No-Takeout Fortnight", description: "", startDate: "2026-12-06", endDate: "2026-12-20",
+      inviteCode: "invite-budget", owner: alice, budget: { rules: weekly, ownerBudgetCents: 7_000 }, now: created,
+    });
+    await g.join(bob, "invite-budget", created);
+    // Alice logs $5 every day of the first week. Bob logs $20 on Monday and nothing else.
+    await g.receiveBudgetDays(alice.userId, ["06", "07", "08", "09"].map((d) => day(`2026-12-${d}`, 500)), midWeek);
+    await g.receiveBudgetDays(alice.userId, ["10", "11", "12"].map((d) => day(`2026-12-${d}`, 500)), at("2026-12-12T12:00:00Z"));
+    await g.receiveBudgetDays(bob.userId, [day("2026-12-07", 2_000)], midWeek);
+    return { g, raw };
+  }
+
+  it("publishes Sunday 09:00 UTC with missing days counted in full, and only once", async () => {
+    const { g } = await twoWeeks();
+    expect((await g.tick(at("2026-12-13T08:59:00Z"))).budgetPublished).toBeNull();
+    const sunday = await g.tick(at("2026-12-13T09:00:00Z"));
+    expect(sunday.published).toBeNull();
+    const snap = sunday.budgetPublished;
+    expect(snap?.weekId).toBe("2026-12-06");
+    // Alice: $35 of $70 (50% left). Bob: $20 + six unlogged days at $10 = $80 (−14%).
+    expect(snap?.weekly.map((r) => [r.rank, r.username, r.spentCents, r.budgetCents, Math.round(r.pctLeft), r.daysLogged])).toEqual([
+      [1, "alice", 3_500, 7_000, 50, 7],
+      [2, "bob", 8_000, 7_000, -14, 1],
+    ]);
+    expect(snap?.leaders).toEqual([alice]);
+    expect((await g.tick(at("2026-12-13T09:05:00Z"))).budgetPublished).toBeNull();
+    expect((await g.budgetSnapshots(bob.userId)).weeks.map((w) => w.weekId)).toEqual(["2026-12-06"]);
+  });
+
+  it("locks the published week: later spending for it is refused", async () => {
+    const { g } = await twoWeeks();
+    await g.tick(at("2026-12-13T09:00:00Z"));
+    expect(await g.receiveBudgetDays(bob.userId, [day("2026-12-12", 100)], at("2026-12-13T10:00:00Z"))).toEqual({ stored: [] });
+    expect(await g.receiveBudgetDays(bob.userId, [day("2026-12-13", 100)], at("2026-12-13T10:00:00Z"))).toEqual({ stored: ["2026-12-13"] });
+  });
+
+  it("catches up after missed runs and publishes final results when the challenge ends", async () => {
+    const { g } = await twoWeeks();
+    const end = await g.tick(at("2026-12-20T09:00:00Z"));
+    expect(end.budgetPublished?.weekId).toBe("2026-12-13");
+    expect(end.done).toBe(true);
+    const { weeks, final } = await g.budgetSnapshots(alice.userId);
+    expect(weeks.map((w) => w.weekId)).toEqual(["2026-12-13", "2026-12-06"]);
+    // Nothing was logged in week two, so both spent the full $70 there: Alice $105 of $140, Bob $150.
+    expect(final?.final).toBe(true);
+    expect(final?.cumulative.map((r) => [r.username, r.spentCents, r.budgetCents])).toEqual([
+      ["alice", 10_500, 14_000],
+      ["bob", 15_000, 14_000],
+    ]);
+  });
+
+  it("removes a deleted account from snapshots, re-ranks the rest, and deletes their days", async () => {
+    const { g, raw } = await twoWeeks();
+    await g.tick(at("2026-12-13T09:00:00Z"));
+    await g.purgeUser(alice.userId);
+    const [snap] = (await g.budgetSnapshots(bob.userId)).weeks;
+    expect(snap?.weekly.map((r) => [r.rank, r.username])).toEqual([[1, "bob"]]);
+    expect(snap?.leaders).toEqual([]); // Bob finished over budget
+    expect([...raw.data.keys()].filter((k) => k.includes(alice.userId))).toEqual([]);
+    expect((await g.detail(bob.userId, created)).budgetView?.budgets).toEqual({ [bob.userId]: 7_000 });
+  });
+
+  it("leaves hustle groups' ticks alone", async () => {
+    const h = new GroupService((await makeStore()).store);
+    await h.create({ id: "g1", type: "hustle", name: "Winter Hustle", description: "", startDate: "2026-12-06", endDate: "2026-12-20", inviteCode: "invite-1", owner: alice, now: created });
+    const t = await h.tick(at("2026-12-13T09:00:00Z"));
+    expect(t.published?.weekId).toBe("2026-12-06");
+    expect(t.budgetPublished).toBeNull();
+  });
+});

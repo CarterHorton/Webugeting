@@ -1,3 +1,4 @@
+import type { BudgetMember, BudgetSnapshot } from "../../../shared/budget";
 import type { BudgetPushTarget, BudgetRules, NewBudgetRules } from "../../../shared/budget-group";
 import { validateCustomCategory, type Category } from "../../../shared/categories";
 import { challengeTypeOf, type ChallengeType } from "../../../shared/challenge";
@@ -59,6 +60,8 @@ export interface TickResult {
   name: string;
   /** Newest snapshot published during this tick, if any (used for the weekly email). */
   published: WeeklySnapshot | null;
+  /** The same for budget challenges (`published` is then null). */
+  budgetPublished: BudgetSnapshot | null;
   memberIds: string[];
   /** True once the group is archived and its final week is published: the cron can stop visiting it. */
   done: boolean;
@@ -281,6 +284,13 @@ export class GroupService {
     return this.budget.receiveDays(meta, me, days, now);
   }
 
+  /** Published budget boards, newest first, and the final results once the challenge has ended. */
+  async budgetSnapshots(userId: string): Promise<{ weeks: BudgetSnapshot[]; final: BudgetSnapshot | null }> {
+    const { meta } = await this.requireMember(userId);
+    if (!meta.budget) throw badRequest("Only budget challenges have budget boards");
+    return this.budget.snapshots();
+  }
+
   /** Members' days and shared entries, for the live board and the feed. */
   async spending(userId: string): Promise<GroupSpendingData> {
     const { meta, members } = await this.requireMember(userId);
@@ -364,8 +374,9 @@ export class GroupService {
 
   // ----- leaderboard -----
 
-  async snapshots(userId: string): Promise<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null }> {
-    await this.requireMember(userId);
+  async snapshots(userId: string): Promise<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null } | { weeks: BudgetSnapshot[]; final: BudgetSnapshot | null }> {
+    const { meta } = await this.requireMember(userId);
+    if (meta.budget) return this.budget.snapshots();
     const weeks = (await this.store.list<WeeklySnapshot>({ prefix: "snap:", reverse: true })).map(([, s]) => s);
     const final = (await this.store.get<WeeklySnapshot>("final")) ?? null;
     return { weeks, final };
@@ -387,25 +398,38 @@ export class GroupService {
     const target = latest < lastWeek ? latest : lastWeek;
 
     let entries: LedgerEntry[] | null = null;
+    let scoring: BudgetMember[] | null = null;
     let published: WeeklySnapshot | null = null;
+    let budgetPublished: BudgetSnapshot | null = null;
     let week = meta.lastPublishedWeek ? addDays(meta.lastPublishedWeek, 7) : firstWeek;
     for (; week <= target; week = addDays(week, 7)) {
-      entries ??= await this.allEntries();
-      published = buildWeeklySnapshot(week, refs, entries, now, false, metricFor(meta.trackExpenses));
-      await this.store.put(`snap:${week}`, published);
+      if (meta.budget) {
+        scoring ??= await this.budget.scoringMembers(meta, members);
+        budgetPublished = await this.budget.publish(meta, scoring, week, now, false);
+      } else {
+        entries ??= await this.allEntries();
+        published = buildWeeklySnapshot(week, refs, entries, now, false, metricFor(meta.trackExpenses));
+        await this.store.put(`snap:${week}`, published);
+      }
       meta.lastPublishedWeek = week;
     }
 
     if (meta.archivedAt === null && toIsoDate(now) >= meta.endDate) {
-      entries ??= await this.allEntries();
       meta.archivedAt = now;
-      await this.store.put("final", buildWeeklySnapshot(lastWeek, refs, entries, now, true, metricFor(meta.trackExpenses)));
+      if (meta.budget) {
+        scoring ??= await this.budget.scoringMembers(meta, members);
+        await this.budget.publish(meta, scoring, lastWeek, now, true);
+      } else {
+        entries ??= await this.allEntries();
+        await this.store.put("final", buildWeeklySnapshot(lastWeek, refs, entries, now, true, metricFor(meta.trackExpenses)));
+      }
     }
     await this.store.put("meta", meta);
 
     return {
       name: meta.name,
       published,
+      budgetPublished,
       memberIds: members.map((m) => m.userId),
       done: meta.archivedAt !== null && meta.lastPublishedWeek === lastWeek,
     };
@@ -444,6 +468,7 @@ export class GroupService {
     }
     const final = await this.store.get<WeeklySnapshot>("final");
     if (final) await this.store.put("final", removeFromSnapshot(final, userId, remaining));
+    await this.budget.purgeUser(userId);
 
     if (meta.ownerId === userId) {
       const heir = [...members].sort((a, b) => a.joinedAt - b.joinedAt)[0] as GroupMember;
