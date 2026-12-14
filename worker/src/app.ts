@@ -919,6 +919,12 @@ router.on("GET", "/api/groups/:id/entries", async (ctx, params) => {
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).listEntries(s.userId)));
 });
 
+/** Budget challenges: members' counting days and shared entries; the browser computes the live board. */
+router.on("GET", "/api/groups/:id/spending", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).spending(s.userId)));
+});
+
 router.on("GET", "/api/groups/:id/leaderboard", async (ctx, params) => {
   const s = await requireSession(ctx);
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).snapshots(s.userId)));

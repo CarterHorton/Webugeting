@@ -1,4 +1,4 @@
-import type { BudgetPeriod } from "./budget";
+import { dailyAllowanceCents, type BudgetMember, type BudgetPeriod, type DayFacts } from "./budget";
 import { slugifyCategory } from "./categories";
 import { formatCents, validateAmountCents } from "./money";
 import { err, ok, type Result } from "./result";
@@ -9,6 +9,7 @@ import {
   spendingCategoryLabel,
   type SpendingCategoryId,
 } from "./spending-categories";
+import { DAY_MS, isoDateToMs, toIsoDate, type DateWindow } from "./time";
 
 /**
  * A budget challenge's rules (docs/BUDGET_CHALLENGE.md §4-5): what counts toward the score and
@@ -348,4 +349,41 @@ export function validateGroupSpendingDay(
 /** A stored day's facts for scoring (shared/budget.ts). */
 export function dayFacts(day: Pick<GroupSpendingDay, "cents" | "logged" | "checkIn">): { countingCents: number; logged: boolean; checkIn: boolean } {
   return { countingCents: Object.values(day.cents).reduce((a, b) => a + b, 0), logged: day.logged, checkIn: day.checkIn };
+}
+
+/** Days in [startDate, endDate): a whole-challenge budget is spread over these. */
+export function challengeLengthDays(window: DateWindow): number {
+  return Math.round((isoDateToMs(window.endDate) - isoDateToMs(window.startDate)) / DAY_MS);
+}
+
+/**
+ * The scoring input (shared/budget.ts) for a budget challenge: each member with a budget, their
+ * daily allowance, join date (UTC) and stored days. Used by the live board in the browser and
+ * by the Worker's weekly snapshot, so both score the same way.
+ */
+export function budgetMembers(
+  members: readonly { userId: string; username: string; joinedAt: number }[],
+  budgets: Readonly<Record<string, number>>,
+  period: BudgetPeriod,
+  window: DateWindow,
+  days: readonly ({ userId: string; date: string } & Pick<GroupSpendingDay, "cents" | "logged" | "checkIn">)[],
+): BudgetMember[] {
+  const byUser = new Map<string, Map<string, DayFacts>>();
+  for (const d of days) {
+    const mine = byUser.get(d.userId) ?? new Map<string, DayFacts>();
+    mine.set(d.date, dayFacts(d));
+    byUser.set(d.userId, mine);
+  }
+  const length = challengeLengthDays(window);
+  return members.flatMap((m) => {
+    const amountCents = budgets[m.userId];
+    if (amountCents === undefined) return [];
+    return [{
+      userId: m.userId,
+      username: m.username,
+      dailyAllowanceCents: dailyAllowanceCents({ amountCents, period }, length),
+      joinDate: toIsoDate(m.joinedAt),
+      days: byUser.get(m.userId) ?? new Map(),
+    }];
+  });
 }

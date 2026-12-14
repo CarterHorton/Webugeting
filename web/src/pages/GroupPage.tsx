@@ -2,16 +2,20 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { categoryLabel, type Category } from "../../../shared/categories";
 import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
-import { formatCents } from "../../../shared/money";
-import { countingIds, subcategoryCounts, type GroupSubcategory } from "../../../shared/budget-group";
+import { formatCents, parseDollarsToCents } from "../../../shared/money";
+import { budgetAmountPhrase, budgetRulesSentence, countingIds, subcategoryCounts, type GroupSubcategory } from "../../../shared/budget-group";
 import { CHALLENGE_TYPE_LABEL } from "../../../shared/challenge";
 import { SPENDING_CATEGORIES, spendingCategoryLabel, type SpendingCategoryId } from "../../../shared/spending-categories";
-import type { GroupDetail, GroupEntry, GroupSummary } from "../../../shared/types";
+import { weekIdForDate } from "../../../shared/time";
+import type { GroupDetail, GroupEntry, GroupSpendingData, GroupSummary } from "../../../shared/types";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
+import { BudgetBoard } from "../components/BudgetBar";
+import { BUDGET_PERIOD_PHRASE } from "../components/JoinBudget";
 import { CategoryBars } from "../components/CategoryBars";
 import { Chat } from "../components/Chat";
 import { RankTable } from "../components/RankTable";
+import { budgetCategoryLabel, budgetCategoryTotals, liveBudgetBoards } from "../lib/budget-board";
 import { useSocial } from "../lib/social";
 import { categoryBreakdown, liveWeekStandings, localToday } from "../lib/stats";
 
@@ -27,18 +31,20 @@ export function GroupPage() {
   const tab = (TABS as readonly string[]).includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "leaderboard";
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [entries, setEntries] = useState<GroupEntry[]>([]);
+  /** Budget challenges: members' counting days and shared entries. */
+  const [spending, setSpending] = useState<GroupSpendingData>({ days: [], feed: [] });
   const [error, setError] = useState("");
   const { social, reload: reloadSocial } = useSocial();
   const blockedIds = useMemo(() => new Set(social?.blocked.map((p) => p.userId)), [social]);
 
   useEffect(() => {
     setGroup(null);
-    Promise.all([api<GroupDetail>(`/groups/${id}`), api<GroupEntry[]>(`/groups/${id}/entries`)])
-      .then(([g, e]) => {
-        setGroup(g);
-        setEntries(e);
-      })
-      .catch((e) => setError(errorText(e)));
+    (async () => {
+      const g = await api<GroupDetail>(`/groups/${id}`);
+      if (g.type === "budget") setSpending(await api<GroupSpendingData>(`/groups/${id}/spending`));
+      else setEntries(await api<GroupEntry[]>(`/groups/${id}/entries`));
+      setGroup(g);
+    })().catch((e) => setError(errorText(e)));
   }, [id]);
 
   if (error) return <p className="error">{error}</p>;
@@ -51,7 +57,7 @@ export function GroupPage() {
           <h1>{group.name} <span className={`badge ${group.status}`}>{group.status}</span></h1>
           <p className="muted">
             {CHALLENGE_TYPE_LABEL[group.type]} · {group.startDate} → {group.endDate} · {group.members.length} member{group.members.length === 1 ? "" : "s"} ·{" "}
-            {group.trackExpenses ? "ranked by profit (earned − spent)" : "ranked by money earned"}
+            {group.budgetRules ? budgetRulesSentence(group.budgetRules) : group.trackExpenses ? "ranked by profit (earned − spent)" : "ranked by money earned"}
           </p>
           {group.description && <p>{group.description}</p>}
         </div>
@@ -63,8 +69,9 @@ export function GroupPage() {
           </button>
         ))}
       </nav>
-      {tab === "leaderboard" && <LeaderboardTab group={group} entries={entries} myId={me.userId} />}
-      {tab === "activity" && <ActivityTab group={group} entries={entries} />}
+      {tab === "leaderboard" &&
+        (group.type === "budget" ? <BudgetLeaderboardTab group={group} spending={spending} myId={me.userId} /> : <LeaderboardTab group={group} entries={entries} myId={me.userId} />)}
+      {tab === "activity" && (group.type === "budget" ? <BudgetActivityTab group={group} spending={spending} /> : <ActivityTab group={group} entries={entries} />)}
       {tab === "chat" && (
         <Chat
           messagesPath={`/groups/${group.id}/messages`}
@@ -138,6 +145,74 @@ function LeaderboardTab({ group, entries, myId }: { group: GroupDetail; entries:
           <RankTable rows={live} highlightUserId={myId} caption="Week in progress" valueLabel={valueLabel(metric)} />
         </section>
       )}
+    </div>
+  );
+}
+
+/** Budget challenges: the live board, this week or the whole challenge so far (unofficial until Sunday). */
+function BudgetLeaderboardTab({ group, spending, myId }: { group: GroupDetail; spending: GroupSpendingData; myId: string }) {
+  const [board, setBoard] = useState<"week" | "challenge">("week");
+  const today = localToday();
+  const live = liveBudgetBoards(group, spending, today);
+  return (
+    <div className="grid">
+      {group.status !== "archived" && (
+        <section className="card">
+          <h2>Live standings</h2>
+          <p className="muted small">Unofficial. Each week becomes official Sunday at 09:00 UTC; missed days then count as the full budget spent.</p>
+          {!live ? (
+            <p className="muted">The board starts on {group.startDate}.</p>
+          ) : (
+            <>
+              <div className="tabs" role="tablist" aria-label="Board">
+                <button role="tab" aria-selected={board === "week"} className={board === "week" ? "active" : ""} onClick={() => setBoard("week")}>
+                  This week so far
+                </button>
+                <button role="tab" aria-selected={board === "challenge"} className={board === "challenge" ? "active" : ""} onClick={() => setBoard("challenge")}>
+                  Whole challenge
+                </button>
+              </div>
+              {board === "week" ? (
+                <BudgetBoard rows={live.week} caption="This week so far" rowKeyPrefix={`${group.id}:${weekIdForDate(today)}`} highlightUserId={myId} />
+              ) : (
+                <BudgetBoard rows={live.challenge} caption="Whole challenge so far" rowKeyPrefix={`${group.id}:challenge`} highlightUserId={myId} />
+              )}
+            </>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Budget challenges: entries members shared, and the group's counting spending by category. */
+function BudgetActivityTab({ group, spending }: { group: GroupDetail; spending: GroupSpendingData }) {
+  const subs = group.budgetView?.subcategories ?? [];
+  const label = (id: string) => budgetCategoryLabel(id, subs);
+  return (
+    <div className="grid">
+      <section className="card">
+        <h2>Shared spending</h2>
+        {spending.feed.length === 0 ? (
+          <p className="muted">Nothing shared yet. Tick "Share this" when logging spending to show it here.</p>
+        ) : (
+          <ul className="feed" aria-label="Shared spending">
+            {spending.feed.map((e) => (
+              <li key={`${e.userId}:${e.id}`}>
+                <div>
+                  <Link to={`/u/${e.username}`}>@{e.username}</Link> spent <strong>{formatCents(e.amountCents)}</strong> on {label(e.subcategoryId ?? e.categoryId)}
+                  <span className="muted small"> · {e.date}</span>
+                </div>
+                {e.note && <blockquote>{e.note}</blockquote>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className="card">
+        <h2>Group spending by category</h2>
+        <CategoryBars data={budgetCategoryTotals(spending)} labelFor={label} emptyText="No counted spending yet." caption="Only the categories this challenge counts." />
+      </section>
     </div>
   );
 }
@@ -239,6 +314,9 @@ function MembersTab({
           {group.members.map((m) => (
             <li key={m.userId}>
               <Link to={`/u/${m.username}`}>@{m.username}</Link> {m.role === "owner" && <span className="badge">owner</span>}
+              {group.budgetRules && group.budgetView?.budgets[m.userId] !== undefined && (
+                <span className="muted small"> · budget {budgetAmountPhrase(group.budgetView.budgets[m.userId] as number, group.budgetRules.period)}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -253,6 +331,9 @@ function MembersTab({
           </>
         )}
         {group.status !== "archived" && <InviteFriend group={group} />}
+        {group.budgetRules?.mode === "personal" && group.budgetView && !group.budgetView.budgetsLocked && (
+          <MyBudget group={group} setGroup={setGroup} myId={myId} />
+        )}
         {isOwner && group.type === "hustle" && group.status !== "archived" && (
           <>
             <h3>Scoring</h3>
@@ -287,6 +368,44 @@ function MembersTab({
       </section>
       )}
     </div>
+  );
+}
+
+/** Personal budgets: change yours until the challenge starts. */
+function MyBudget({ group, setGroup, myId }: { group: GroupDetail; setGroup: (g: GroupDetail) => void; myId: string }) {
+  const view = group.budgetView;
+  const current = view?.budgets[myId];
+  const [amount, setAmount] = useState(current !== undefined ? (current / 100).toFixed(2) : "");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  if (!view || !group.budgetRules) return null;
+  const period = group.budgetRules.period;
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const cents = parseDollarsToCents(amount);
+    if (!cents.ok) return setMsg({ ok: false, text: cents.error });
+    try {
+      await api(`/groups/${group.id}/my-budget`, { method: "PUT", body: { amountCents: cents.value } });
+      if (view) setGroup({ ...group, budgetView: { ...view, budgets: { ...view.budgets, [myId]: cents.value } } });
+      setMsg({ ok: true, text: `Your budget is ${budgetAmountPhrase(cents.value, period)}.` });
+    } catch (err) {
+      setMsg({ ok: false, text: errorText(err) });
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="stack">
+      <h3>Your budget</h3>
+      <div className="row">
+        <label className="grow">
+          {`Your budget ${BUDGET_PERIOD_PHRASE[period]}`}
+          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </label>
+        <button type="submit">Save budget</button>
+      </div>
+      <p className="muted small">Visible to the group. It locks when the challenge starts on {group.startDate}.</p>
+      {msg && <p className={msg.ok ? "success" : "error"}>{msg.text}</p>}
+    </form>
   );
 }
 

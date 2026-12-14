@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { rankBudgetBoard } from "../../shared/budget";
 import {
+  budgetMembers,
   budgetRulesSentence,
   countingIds,
   subcategoryCounts,
@@ -152,5 +154,33 @@ describe("logging with a group subcategory", () => {
     const both = { amountCents: 650, categoryId: "healthcare", subcategoryId: "p-gym", groupSubcategory: { groupId: "g-budget-0001", id: "g-gym" } };
     expect(validateSpendingDetails(both, personal)).toEqual({ ok: false, error: "Choose one subcategory" });
     expect(validateSpendingDetails({ amountCents: 650, categoryId: "coffee", groupSubcategory: { groupId: "x", id: "boba" } }, []).ok).toBe(false);
+  });
+});
+
+describe("budget members from a group's stored days", () => {
+  // $70/week is $10/day over a two-week challenge; Bob joined on Tuesday the 8th.
+  const window = { startDate: "2026-12-06", endDate: "2026-12-20" };
+  const members = [
+    { userId: "u1", username: "alice", joinedAt: Date.parse("2026-12-01T10:00:00Z") },
+    { userId: "u2", username: "bob", joinedAt: Date.parse("2026-12-08T18:00:00Z") },
+  ];
+  const days: { userId: string; date: string; cents: Record<string, number>; logged: boolean; checkIn: boolean }[] = [
+    { userId: "u1", date: "2026-12-06", cents: { coffee: 300, dining: 200 }, logged: true, checkIn: false },
+    { userId: "u1", date: "2026-12-07", cents: {}, logged: false, checkIn: true },
+    { userId: "u2", date: "2026-12-08", cents: { "g-boba": 2_000 }, logged: true, checkIn: false },
+  ];
+
+  it("turns budgets and days into a live board", () => {
+    const ms = budgetMembers(members, { u1: 7_000, u2: 7_000 }, "week", window, days);
+    const rows = rankBudgetBoard(ms, { start: "2026-12-06", end: "2026-12-12" }, "2026-12-08");
+    // Alice: $30 budget so far, $5 spent (today counts at its actual $0). Bob: two days before joining at $10, then $20.
+    expect(rows.map((r) => [r.rank, r.username, r.budgetCents, r.spentCents, Math.round(r.pctLeft), r.daysLogged, r.noSpendDays])).toEqual([
+      [1, "alice", 3_000, 500, 83, 2, 1],
+      [2, "bob", 3_000, 4_000, -33, 1, 0],
+    ]);
+  });
+
+  it("leaves out anyone without a budget", () => {
+    expect(budgetMembers(members, { u1: 7_000 }, "week", window, days).map((m) => m.username)).toEqual(["alice"]);
   });
 });

@@ -64,6 +64,7 @@ function fakeServer(extra: GroupDetail[] = [], social: Record<string, unknown> =
       }
       if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
       if (url.endsWith("/leaderboard")) return reply({ weeks: [], final: null });
+      if (url.endsWith("/spending")) return reply({ days: [], feed: [] });
       if (url === "/api/me/onboarding") return reply({ error: "Not found" }, 404);
       return reply([]);
     }),

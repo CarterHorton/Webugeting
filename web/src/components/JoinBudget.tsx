@@ -3,7 +3,7 @@ import { budgetRulesSentence, type BudgetRules } from "../../../shared/budget-gr
 import { parseDollarsToCents } from "../../../shared/money";
 import type { Result } from "../../../shared/result";
 
-const PER: Record<BudgetPeriod, string> = { week: "per week", month: "per month", challenge: "for the whole challenge" };
+export const BUDGET_PERIOD_PHRASE: Record<BudgetPeriod, string> = { week: "per week", month: "per month", challenge: "for the whole challenge" };
 
 /** True when joining needs the joiner's own budget amount. */
 export function needsOwnBudget(rules: BudgetRules | undefined): rules is BudgetRules {
@@ -28,7 +28,7 @@ export function JoinBudget({ rules, amount, onAmount }: { rules: BudgetRules; am
       {needsOwnBudget(rules) && (
         <>
           <label>
-            {`Your budget ${PER[rules.period]}`}
+            {`Your budget ${BUDGET_PERIOD_PHRASE[rules.period]}`}
             <input inputMode="decimal" value={amount} onChange={(e) => onAmount(e.target.value)} placeholder="300" />
           </label>
           <p className="hint">The group sees your budget. It can't change once the challenge starts.</p>
