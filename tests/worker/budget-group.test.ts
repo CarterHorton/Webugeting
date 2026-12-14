@@ -225,6 +225,55 @@ describe("weekly budget snapshots", () => {
     expect((await g.detail(bob.userId, created)).budgetView?.budgets).toEqual({ [bob.userId]: 7_000 });
   });
 
+  it("purges a deleted owner everywhere: boards re-ranked, feed, ownership, and no later pushes", async () => {
+    const { store, raw } = await makeStore("purge");
+    const g = new GroupService(store);
+    await g.create({
+      id: "g-budget", type: "budget", name: "No-Takeout Fortnight", description: "", startDate: "2026-12-06", endDate: "2026-12-20",
+      inviteCode: "invite-budget", owner: alice, budget: { rules: weekly, ownerBudgetCents: 7_000 }, now: created,
+    });
+    const cara = { userId: "u-cara", username: "cara" };
+    await g.join(bob, "invite-budget", created + 1);
+    await g.join(cara, "invite-budget", created + 2);
+    const week = ["06", "07", "08", "09", "10", "11", "12"].map((d) => `2026-12-${d}`);
+    const sat = at("2026-12-12T12:00:00Z");
+    const share = (id: string, date: string, amountCents: number) => ({ id, amountCents, categoryId: "coffee", date, note: `${id} note`, createdAt: sat });
+    // Week one: Alice $5 a day ($35, 50% left), Cara $2 a day ($14, 80%), Bob $20 on Monday only ($80 with unlogged days, −14%).
+    await g.receiveBudgetDays(alice.userId, week.map((d) => (d === "2026-12-08" ? { ...day(d, 500), shared: [share("s-alice", d, 500)] } : day(d, 500))), sat);
+    await g.receiveBudgetDays(cara.userId, week.map((d) => day(d, 200)), sat);
+    await g.receiveBudgetDays(bob.userId, [{ ...day("2026-12-07", 2_000), shared: [share("s-bob", "2026-12-07", 2_000)] }], sat);
+    // Week two: nobody logs, so everyone spends the full $70. Final: Cara $84 of $140 (40%), Alice $105 (25%), Bob $150 (−7%).
+    await g.tick(at("2026-12-20T09:00:00Z"));
+    const before = await g.budgetSnapshots(bob.userId);
+    expect(before.weeks[1]?.weekly.map((r) => [r.rank, r.username])).toEqual([[1, "cara"], [2, "alice"], [3, "bob"]]);
+
+    expect(await g.purgeUser(alice.userId)).toEqual({ empty: false, inviteCode: null });
+
+    const { weeks, final } = await g.budgetSnapshots(bob.userId);
+    const [weekTwo, weekOne] = weeks;
+    expect(weekOne?.weekly.map((r) => [r.rank, r.username, r.spentCents])).toEqual([[1, "cara", 1_400], [2, "bob", 8_000]]);
+    expect(weekOne?.cumulative.map((r) => [r.rank, r.username])).toEqual([[1, "cara"], [2, "bob"]]);
+    expect(weekOne?.leaders).toEqual([cara]);
+    // Both spent exactly $70 in week two: tied at 0% left, so no leader.
+    expect(weekTwo?.weekly.map((r) => [r.rank, r.username])).toEqual([[1, "bob"], [1, "cara"]]);
+    expect(weekTwo?.leaders).toEqual([]);
+    expect(final?.cumulative.map((r) => [r.rank, r.username, r.spentCents, r.budgetCents])).toEqual([[1, "cara", 8_400, 14_000], [2, "bob", 15_000, 14_000]]);
+    expect(final?.leaders).toEqual([]); // week two decides the final week's leader
+
+    const spending = await g.spending(cara.userId);
+    expect(spending.feed.map((s) => s.id)).toEqual(["s-bob"]);
+    expect(new Set(spending.days.map((d) => d.userId))).toEqual(new Set([bob.userId, cara.userId]));
+    const detail = await g.detail(bob.userId, created);
+    expect(detail.ownerId).toBe(bob.userId);
+    expect(detail.members.map((m) => [m.username, m.role])).toEqual([["bob", "owner"], ["cara", "member"]]);
+    expect([...raw.data.keys()].filter((k) => k.includes(alice.userId))).toEqual([]);
+
+    // A sync that was already in flight can't put their spending back.
+    await expectAppError(g.budgetPushTarget(alice.userId, sat), 404);
+    await expectAppError(g.receiveBudgetDays(alice.userId, [day("2026-12-12", 100)], sat), 404);
+    expect([...raw.data.keys()].filter((k) => k.includes(alice.userId))).toEqual([]);
+  });
+
   it("leaves hustle groups' ticks alone", async () => {
     const h = new GroupService((await makeStore()).store);
     await h.create({ id: "g1", type: "hustle", name: "Winter Hustle", description: "", startDate: "2026-12-06", endDate: "2026-12-20", inviteCode: "invite-1", owner: alice, now: created });
