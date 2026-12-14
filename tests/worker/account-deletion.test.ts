@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../worker/src/errors";
 import { checkDeletionConfirmation, planDeletion, runDeletionSteps, type DeletionPorts, type DeletionStep } from "../../worker/src/services/account-deletion";
+import { RegistryService } from "../../worker/src/services/registry-service";
 import { UserService } from "../../worker/src/services/user-service";
 import { makeStore } from "./helpers";
 
@@ -162,6 +163,19 @@ describe("UserService deletion helpers", () => {
     const { raw, store } = await makeStore();
     await new UserService(store).forgetUser("u2");
     expect(raw.data.size).toBe(0);
+  });
+});
+
+describe("releasing a deleted account in the registry", () => {
+  it("frees the login and stops the daily job visiting them for recurring entries", async () => {
+    const r = new RegistryService((await makeStore("reg")).store);
+    const claim = { userId: "u1", username: "alice", emailIndex: "e-idx" };
+    await r.claimAccount(claim);
+    await r.addRecurringUser("u1");
+    await r.addRecurringUser("u2");
+    await r.releaseAccount(claim);
+    expect(await r.isUsernameAvailable("alice")).toBe(true);
+    expect(await r.listRecurringUsers()).toEqual(["u2"]);
   });
 });
 
