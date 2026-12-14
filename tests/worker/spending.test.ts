@@ -12,8 +12,8 @@ import { makeStore, type MemoryStorage } from "./helpers";
 const now = Date.parse("2026-12-14T12:00:00Z"); // Monday; the week of Dec 6-12 is published
 const december = { startDate: "2026-12-01", endDate: "2027-01-01" };
 
-async function expectAppError(p: Promise<unknown>, status: number) {
-  await expect(p).rejects.toSatisfy((e: unknown) => e instanceof AppError && e.status === status);
+async function expectAppError(p: Promise<unknown>, status: number, message?: string) {
+  await expect(p).rejects.toSatisfy((e: unknown) => e instanceof AppError && e.status === status && (!message || e.message === message));
 }
 
 describe("spending ledger", () => {
@@ -41,11 +41,13 @@ describe("spending ledger", () => {
     await expectAppError(s.deleteEntry("2026-12-14", "e-coffee-0001", now), 404);
   });
 
-  it("refuses bad input and changes to a published week", async () => {
-    await expectAppError(s.addEntry({ amountCents: 450, date: "2026-12-12", categoryId: "coffee" }, "e-late-00001", now), 400);
-    await s.addEntry({ amountCents: 450, date: "2026-12-13", categoryId: "coffee" }, "e-sunday-001", now);
+  it("takes and removes entries up to 90 days back, published weeks included", async () => {
+    await s.addEntry({ amountCents: 450, date: "2026-12-12", categoryId: "coffee" }, "e-late-00001", now);
+    await s.addEntry({ amountCents: 450, date: "2026-09-15", categoryId: "coffee" }, "e-old-000001", now);
+    await expectAppError(s.addEntry({ amountCents: 450, date: "2026-09-14", categoryId: "coffee" }, "e-older-0001", now), 400);
     const nextWeek = Date.parse("2026-12-20T09:00:00Z");
-    await expectAppError(s.deleteEntry("2026-12-13", "e-sunday-001", nextWeek), 400);
+    expect((await s.deleteEntry("2026-12-12", "e-late-00001", nextWeek)).id).toBe("e-late-00001");
+    await expectAppError(s.deleteEntry("2026-09-15", "e-old-000001", nextWeek), 400, "Entries older than 90 days can't be changed");
   });
 
   it("keeps amounts, categories and notes out of storage key names", async () => {

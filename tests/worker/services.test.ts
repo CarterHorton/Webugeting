@@ -140,6 +140,15 @@ describe("UserService", () => {
     expect((await u.deleteEntry("e1", at("2026-12-06T08:59:00Z"))).id).toBe("e1");
   });
 
+  it("lets private income be deleted in a published week, up to 90 days back", async () => {
+    const u = await newUser();
+    const income = { amountCents: 100, categoryId: "job-income", note: "", shareNote: false, groupIds: [], createdAt: 1, kind: "income" as const };
+    await u.addEntry({ ...income, id: "i1", date: "2026-12-05" });
+    await u.addEntry({ ...income, id: "i2", date: "2026-09-01" });
+    expect((await u.deleteEntry("i1", at("2026-12-14T12:00:00Z"))).id).toBe("i1");
+    await expect(u.deleteEntry("i2", at("2026-12-14T12:00:00Z"))).rejects.toMatchObject({ status: 400 });
+  });
+
   it("public profile respects privacy and only shares notes marked shareable", async () => {
     const u = await newUser();
     await u.addEntry({ id: "e1", amountCents: 500, categoryId: "food", date: "2026-12-07", note: "bake sale", shareNote: true, groupIds: [], createdAt: 1 });

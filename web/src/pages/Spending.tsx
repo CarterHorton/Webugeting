@@ -13,7 +13,7 @@ import {
   type PersonalSubcategory,
   type SpendingCategoryId,
 } from "../../../shared/spending-categories";
-import { isEntryDateLocked } from "../../../shared/time";
+import { addDays, isWithinPersonalHistory, PERSONAL_HISTORY_DAYS } from "../../../shared/time";
 import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { CategoryBars } from "../components/CategoryBars";
@@ -137,8 +137,8 @@ export function Spending() {
                   <td>{e.note}</td>
                   <td className="num">{formatCents(e.amountCents)}</td>
                   <td>
-                    {isEntryDateLocked(e.date, Date.now()) ? (
-                      <span className="muted small" title="This week is published">locked</span>
+                    {!isWithinPersonalHistory(e.date, Date.now()) ? (
+                      <span className="muted small" title={`Older than ${PERSONAL_HISTORY_DAYS} days`}>locked</span>
                     ) : (
                       <button className="link danger" onClick={() => remove(e)}>Delete</button>
                     )}
@@ -166,7 +166,7 @@ export function Spending() {
             {income.map((e) => (
               <li key={e.id}>
                 {e.date} · {formatCents(e.amountCents)} {e.note && <span className="muted">{e.note}</span>}{" "}
-                {!isEntryDateLocked(e.date, Date.now()) && (
+                {isWithinPersonalHistory(e.date, Date.now()) && (
                   <button type="button" className="link danger" onClick={() => removeIncome(e.id)}>Delete</button>
                 )}
               </li>
@@ -332,7 +332,7 @@ export function SpendingForm({
         <div className="row">
           <label>
             Date
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+            <input type="date" value={date} min={addDays(today, -PERSONAL_HISTORY_DAYS)} max={addDays(today, 1)} onChange={(e) => setDate(e.target.value)} required />
           </label>
           <label className="grow">
             Note <span className="muted small">(optional)</span>
@@ -409,7 +409,7 @@ export function IncomeForm({ onSaved }: { onSaved: (e: PrivateEntry) => void }) 
         <div className="row">
           <label>
             Date
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+            <input type="date" value={date} min={addDays(today, -PERSONAL_HISTORY_DAYS)} max={addDays(today, 1)} onChange={(e) => setDate(e.target.value)} required />
           </label>
           <label className="grow">
             Note <span className="muted small">(optional)</span>

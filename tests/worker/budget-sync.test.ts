@@ -173,6 +173,15 @@ describe("sending spending to budget challenges", () => {
     expect(target).toMatchObject({ startDate: "2026-12-01", endDate: "2026-12-29", joinDate: "2026-11-30" });
   });
 
+  it("takes spending in a published week into the ledger without changing the challenge", async () => {
+    const a = await w.group("g-nonessential", "budget");
+    await w.log({ amountCents: 300, categoryId: "coffee", date: "2026-12-03" }, at("2026-12-03T12:00:00Z")); // week published Dec 6
+    const before = await a.spending(alice.userId);
+    const late = await w.log({ amountCents: 9_900, categoryId: "dining", date: "2026-12-04" });
+    expect(late.date).toBe("2026-12-04");
+    expect(await a.spending(alice.userId)).toEqual(before);
+  });
+
   it("re-checks what arrives: a group never stores spending it doesn't count", async () => {
     const a = await w.group("g-nonessential", "budget");
     const essential = { date: "2026-12-09", cents: { groceries: 100 }, logged: true, checkIn: false, shared: [] };
