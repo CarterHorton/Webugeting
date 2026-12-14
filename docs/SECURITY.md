@@ -14,7 +14,7 @@ PCI-DSS is out of scope: there are no card or bank connections. The app still st
 - Strength rules are in `shared/password.ts`, enforced in both the browser and the Worker.
 - Hashed in the **Worker** with PBKDF2-HMAC-SHA256, 100,000 iterations (the Workers maximum), 16-byte salt. The Durable Object only receives the hash.
 - Constant-time comparison. A dummy hash is computed for unknown users so response timing doesn't reveal which accounts exist. One generic error message for all failures.
-- 5 failed attempts lock the account for 15 minutes.
+- 5 failed attempts from one address lock **that address** out of the account for 15 minutes (IPv6 counted per /64). Other addresses, like the owner's own, can still sign in, so a stranger who knows a username can't lock its owner out. A locked attempt gets the same answer as a wrong password, so the lock never reveals that an account exists. Addresses are kept only as a keyed hash, inside the account's encrypted storage.
 - **Password reset:** single-use link, valid 30 minutes, newest link only. The user's DO stores just a SHA-256 hash of the token. The token sits in the URL `#fragment` (never sent to servers or in Referer) and the page strips it from the address bar. "Forgot password" replies the same for unknown emails and sends after responding, so neither content nor timing reveals accounts. At most 3 reset emails per account per hour. Every bad link (wrong, expired, used, unknown account) gets the same error. A reset clears any login lock and **signs out every other device** (see Sessions).
 
 ## Emails

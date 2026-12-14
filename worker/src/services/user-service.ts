@@ -21,7 +21,7 @@ import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEn
 import { BIO_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
-import { INITIAL_LOGIN_STATE, isLocked, nextLoginState, type LoginState } from "./lockout";
+import { isClientLocked, recordAttempt, type LoginBook } from "./lockout";
 import { PasswordResetService } from "./password-reset";
 import { InboxService } from "./direct-chat-service";
 import { SocialService } from "./social-service";
@@ -227,19 +227,25 @@ export class UserService {
 
   // ----- authentication support -----
 
-  /** Returns the stored hash for the Worker to verify. Throws 429 while the account is locked. */
-  async getPasswordHash(now: number): Promise<string | null> {
-    const login = (await this.store.get<LoginState>("login")) ?? INITIAL_LOGIN_STATE;
-    if (isLocked(login, now)) {
-      const mins = Math.ceil((login.lockedUntil - now) / 60_000);
-      throw new AppError(429, `Too many failed attempts. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`);
-    }
-    return (await this.record()).passwordHash;
+  /**
+   * Returns the stored hash for the Worker to verify, or null when no password can be used:
+   * the account has none (Google-only), or `client` is locked out of it. A locked client is
+   * answered exactly like a wrong password, so the lock never reveals that the account exists.
+   */
+  async getPasswordHash(now: number, client: string): Promise<string | null> {
+    const r = await this.record();
+    if (isClientLocked(await this.loginBook(), client, now)) return null;
+    return r.passwordHash;
   }
 
-  async recordLoginResult(success: boolean, now: number): Promise<void> {
-    const login = (await this.store.get<LoginState>("login")) ?? INITIAL_LOGIN_STATE;
-    await this.store.put("login", nextLoginState(login, success, now));
+  async recordLoginResult(success: boolean, now: number, client: string): Promise<void> {
+    await this.store.put("logins", recordAttempt(await this.loginBook(), client, success, now));
+    // The old account-wide lock (one shared counter) is no longer used.
+    await this.store.delete("login");
+  }
+
+  private async loginBook(): Promise<LoginBook> {
+    return (await this.store.get<LoginBook>("logins")) ?? {};
   }
 
   // ----- password reset -----
@@ -272,7 +278,8 @@ export class UserService {
     const r = await this.record();
     r.passwordHash = passwordHash;
     await this.store.put("profile", r);
-    await this.store.put("login", INITIAL_LOGIN_STATE);
+    await this.store.delete("logins");
+    await this.store.delete("login");
     return this.revokeSessions();
   }
 

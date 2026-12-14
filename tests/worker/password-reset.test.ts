@@ -26,13 +26,13 @@ async function linkToken(u: UserService, now = t0): Promise<string> {
 describe("password reset", () => {
   it("a link resets the password once and clears a login lock", async () => {
     const { u } = await user();
-    for (let i = 0; i < 5; i++) await u.recordLoginResult(false, t0);
-    await expectAppError(u.getPasswordHash(t0), 429);
+    for (let i = 0; i < 5; i++) await u.recordLoginResult(false, t0, "c1");
+    expect(await u.getPasswordHash(t0, "c1")).toBeNull();
 
     const token = await linkToken(u);
     expect(await u.checkPasswordReset(token, t0 + 1000)).toEqual({ username: "alice", email: "alice@example.com" });
     await u.completePasswordReset(token, "new-hash", t0 + 2000);
-    expect(await u.getPasswordHash(t0 + 3000)).toBe("new-hash");
+    expect(await u.getPasswordHash(t0 + 3000, "c1")).toBe("new-hash");
     await expectAppError(u.completePasswordReset(token, "again", t0 + 4000), 400); // single use
   });
 
