@@ -17,9 +17,12 @@ import {
 } from "../../../shared/onboarding";
 import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
-import { DEFAULT_PRIVACY, sanitizePrivacy, STRANGER, toPublicProfile, type PrivacySettings, type PublicProfile, type Viewer } from "../../../shared/privacy";
+import { DEFAULT_PRIVACY, sanitizePrivacy, STRANGER, toPublicProfile, type BudgetStanding, type FullProfile, type PrivacySettings, type PublicProfile, type Viewer } from "../../../shared/privacy";
+import { monthlyOverview, monthRange } from "../../../shared/overview";
+import { noSpendStreak } from "../../../shared/spending";
+import { NON_ESSENTIAL_IDS } from "../../../shared/spending-categories";
 import { hustleEntries } from "../../../shared/income";
-import { isEntryDateLocked } from "../../../shared/time";
+import { addDays, isEntryDateLocked, toIsoDate } from "../../../shared/time";
 import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
@@ -489,13 +492,20 @@ export class UserService {
     };
   }
 
-  /** The profile as `viewer` may see it (signed out when missing). */
-  async getPublicProfile(viewer?: ProfileViewer): Promise<PublicProfile> {
+  /**
+   * The profile as `viewer` may see it (signed out when missing). `standings` are the user's
+   * rows on their budget challenges' latest boards, which the Worker reads from the groups.
+   * Budget items cover the UTC month and day of `now`.
+   */
+  async getPublicProfile(viewer?: ProfileViewer, now: number = Date.now(), standings: BudgetStanding[] = []): Promise<PublicProfile> {
     const r = await this.record();
+    const settings = sanitizePrivacy(r.privacy);
+    const relation = await this.viewerRelation(viewer, r);
+    const allEntries = await this.listEntries();
     // Private "Job / other income" never appears on a profile.
-    const entries = hustleEntries(await this.listEntries());
+    const entries = hustleEntries(allEntries);
     const hustle = await this.hustleProfile();
-    const full = {
+    const full: FullProfile = {
       username: r.username,
       displayName: r.displayName,
       bio: r.bio,
@@ -508,10 +518,32 @@ export class UserService {
         .slice(0, 10)
         .map((e) => ({ date: e.date, categoryId: e.categoryId, note: e.note, amountCents: e.amountCents })),
       skills: [...hustle.skills.map(skillLabel), ...hustle.customSkills],
+      standings,
+      ...(await this.budgetProfileItems(allEntries, now)),
     };
-    return toPublicProfile(full, sanitizePrivacy(r.privacy), await this.viewerRelation(viewer, r));
+    return toPublicProfile(full, settings, relation);
+  }
+
+  /**
+   * This month's spending totals (non-essential base categories only), the no-spend streak and
+   * the savings rate. Only toPublicProfile decides who sees them.
+   */
+  private async budgetProfileItems(earnings: readonly PrivateEntry[], now: number): Promise<Pick<FullProfile, "spendingTotals" | "noSpendStreak" | "savingsRate">> {
+    const today = toIsoDate(now);
+    const month = monthRange(today);
+    const ledger = await this.spending.ledger({ startDate: addDays(today, -STREAK_LOOKBACK_DAYS), endDate: addDays(today, 1) });
+    const inMonth = ledger.entries.filter((e) => e.date >= month.startDate && e.date < month.endDate);
+    const nonEssential = new Set<string>(NON_ESSENTIAL_IDS);
+    return {
+      spendingTotals: topCategories(sumByCategory(inMonth.filter((e) => nonEssential.has(e.categoryId))), 50),
+      noSpendStreak: noSpendStreak(ledger, today),
+      savingsRate: monthlyOverview({ spending: inMonth, earnings, essentials: {}, month }).savingsRate,
+    };
   }
 }
+
+/** How far back a no-spend streak is counted. */
+const STREAK_LOOKBACK_DAYS = 366;
 
 export interface OnboardingState {
   completed: OnboardingStep[];

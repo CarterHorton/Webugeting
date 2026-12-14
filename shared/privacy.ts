@@ -99,6 +99,21 @@ export function canSee(audiences: Audiences, viewer: Viewer): boolean {
   return audiences.public || (viewer.friend && audiences.friends) || (viewer.member && audiences.members);
 }
 
+/** One of the user's budget challenges as their profile shows it: their row on its latest published board. */
+export interface BudgetStanding {
+  groupId: string;
+  name: string;
+  rank: number;
+  memberCount: number;
+  /** % left over the whole challenge so far (can be negative). */
+  pctLeft: number;
+  /** Last day the board covers. */
+  weekEnd: string;
+  /** The challenge has ended: these are its final results. */
+  final: boolean;
+}
+
+/** Everything a profile could show. The budget parts are optional: callers fill what they have. */
 export interface FullProfile {
   username: string;
   displayName: string;
@@ -110,6 +125,12 @@ export interface FullProfile {
   /** Skill labels (catalog and custom). */
   skills: string[];
   joinedAt: number;
+  standings?: BudgetStanding[];
+  /** This month's non-essential spending per base category (never essentials, income or personal subcategories). */
+  spendingTotals?: CategoryTotal[];
+  noSpendStreak?: number;
+  /** This month's (income - spent) / income; null without income. */
+  savingsRate?: number | null;
 }
 
 export interface PublicProfile {
@@ -122,6 +143,10 @@ export interface PublicProfile {
   groups?: { id: string; name: string }[];
   recentNotes?: { date: string; categoryId: string; note: string; amountCents?: number }[];
   skills?: string[];
+  standings?: BudgetStanding[];
+  spendingTotals?: CategoryTotal[];
+  noSpendStreak?: number;
+  savingsRate?: number;
 }
 
 /** The single place that decides which profile fields leave the server, for one viewer. */
@@ -134,6 +159,11 @@ export function toPublicProfile(full: FullProfile, s: PrivacySettings, viewer: V
   if (sees("showCategoryBreakdown")) p.categories = full.categories;
   if (sees("showGroups")) p.groups = full.groups;
   if (sees("showSkills") && full.skills.length) p.skills = full.skills;
+  if (sees("showBudgetStandings") && full.standings) p.standings = full.standings;
+  // Its group-members audience is the split inside budget challenges (services/budget-sync.ts), not the profile.
+  if (canSee({ ...s.showSpendingTotals, members: false }, viewer) && full.spendingTotals) p.spendingTotals = full.spendingTotals;
+  if (sees("showNoSpendStreak") && full.noSpendStreak !== undefined) p.noSpendStreak = full.noSpendStreak;
+  if (sees("showSavingsRate") && typeof full.savingsRate === "number") p.savingsRate = full.savingsRate;
   if (sees("showRecentNotes")) {
     p.recentNotes = full.recentNotes.map((n) =>
       sees("showTotalEarnings") ? n : { date: n.date, categoryId: n.categoryId, note: n.note },

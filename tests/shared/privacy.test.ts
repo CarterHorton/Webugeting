@@ -78,3 +78,42 @@ describe("privacy audiences", () => {
     expect(sanitizePrivacy({ showSpendingTotals: { members: false } }).showSpendingTotals).toEqual(NOBODY);
   });
 });
+
+describe("budget items on a profile", () => {
+  const withBudget: FullProfile = {
+    ...full,
+    standings: [{ groupId: "g-b", name: "No-Takeout Fortnight", rank: 2, memberCount: 5, pctLeft: 34.2, weekEnd: "2026-12-12", final: false }],
+    spendingTotals: [{ categoryId: "dining", totalCents: 4_200 }],
+    noSpendStreak: 3,
+    savingsRate: 0.25,
+  };
+  const field = { showBudgetStandings: "standings", showNoSpendStreak: "noSpendStreak", showSavingsRate: "savingsRate", showSpendingTotals: "spendingTotals" } as const;
+  const only = (a: "members" | "friends" | "public") => (a === "public" ? EVERYONE : { ...NOBODY, [a]: true });
+  const viewers = { member, friend, stranger, blocked };
+
+  const cases = Object.entries(field).flatMap(([item, key]) =>
+    (["members", "friends", "public"] as const).flatMap((audience) =>
+      (Object.keys(viewers) as (keyof typeof viewers)[]).map((who) => {
+        // Spending totals' group-members audience is the split inside budget challenges, not the profile.
+        const membersSee = audience === "members" && item !== "showSpendingTotals";
+        const sees = who !== "blocked" && (audience === "public" || (who === "friend" && audience === "friends") || (who === "member" && membersSee));
+        return { item, key, audience, who, sees };
+      }),
+    ),
+  );
+
+  it.each(cases)("$item for $audience: $who sees it: $sees", ({ item, key, audience, who, sees }) => {
+    const s = { ...DEFAULT_PRIVACY, showSpendingTotals: NOBODY, [item]: only(audience) };
+    const p = toPublicProfile(withBudget, s, viewers[who]);
+    expect(p[key]).toEqual(sees ? withBudget[key] : undefined);
+  });
+
+  it("is private from everyone by default", () => {
+    for (const v of Object.values(viewers)) expect(toPublicProfile(withBudget, DEFAULT_PRIVACY, v)).toEqual({ username: "alice", joinedAt: 1 });
+  });
+
+  it("leaves out a savings rate there is no income for", () => {
+    const p = toPublicProfile({ ...withBudget, savingsRate: null }, { ...DEFAULT_PRIVACY, showSavingsRate: EVERYONE }, stranger);
+    expect(p).not.toHaveProperty("savingsRate");
+  });
+});

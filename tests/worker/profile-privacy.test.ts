@@ -56,3 +56,55 @@ describe("profiles by audience", () => {
     expect((await a.getPublicProfile(as(alice, ["g-winter"]))).bio).toBeUndefined();
   });
 });
+
+describe("budget items on a profile", () => {
+  const noon = (date: string) => Date.parse(`${date}T12:00:00Z`);
+  const standings = [{ groupId: "g-b", name: "No-Takeout Fortnight", rank: 2, memberCount: 5, pctLeft: 34.2, weekEnd: "2026-12-12", final: false }];
+  let a: UserService;
+
+  beforeEach(async () => {
+    a = await newUser(alice);
+    let n = 0;
+    const spend = (date: string, raw: Record<string, unknown>) => a.spending.addEntry({ note: "", date, ...raw }, `spend-${String(++n).padStart(4, "0")}`, noon(date));
+    await a.spending.addSubcategory({ label: "Gymnastics", parentId: "hobbies" });
+    await spend("2026-11-28", { amountCents: 999, categoryId: "dining" }); // last month
+    await spend("2026-12-02", { amountCents: 1_200, categoryId: "dining", note: "date night" });
+    await spend("2026-12-05", { amountCents: 8_000, categoryId: "groceries", note: "weekly shop" });
+    await spend("2026-12-10", { amountCents: 450, categoryId: "coffee" });
+    await spend("2026-12-11", { amountCents: 2_000, categoryId: "hobbies", subcategoryId: "p-gymnastics" });
+    for (const d of ["2026-12-12", "2026-12-13", "2026-12-14"]) await a.spending.checkIn(d, noon(d));
+    await a.addEntry({ id: "hustle-0001", amountCents: 20_000, categoryId: "delivery", date: "2026-12-03", note: "tips", shareNote: false, groupIds: [], createdAt: 1 });
+    await a.addEntry({ id: "income-0001", kind: "income", amountCents: 30_000, categoryId: "job-income", date: "2026-12-01", note: "paycheck", shareNote: false, groupIds: [], createdAt: 1 });
+  });
+
+  it("computes this month's items for the audiences that may see them", async () => {
+    await a.updateProfile({
+      privacy: { showBudgetStandings: true, showSpendingTotals: { friends: true }, showNoSpendStreak: true, showSavingsRate: true },
+    });
+    const p = await a.getPublicProfile(undefined, now, standings);
+    expect(p.standings).toEqual(standings);
+    expect(p.noSpendStreak).toBe(3);
+    // Income $200 hustle + $300 job; spent $12 + $80 + $4.50 + $20 = $116.50 => 76.7% saved.
+    expect(p.savingsRate).toBeCloseTo(0.767, 3);
+    expect(p.spendingTotals).toBeUndefined(); // friends only
+  });
+
+  it("shows non-essential totals per base category, and never essentials, income, notes or personal subcategory names", async () => {
+    const f = await newUser(fran);
+    await sendFriendRequest(fran, f.social, alice, a.social, now);
+    await acceptFriendRequest(alice, a.social, fran.userId, f.social, now);
+    await a.updateProfile({
+      privacy: { showBudgetStandings: true, showSpendingTotals: true, showNoSpendStreak: true, showSavingsRate: true, showCategoryBreakdown: true, showTotalEarnings: true },
+    });
+    const p = await a.getPublicProfile({ userId: fran.userId, groupIds: [] }, now, standings);
+    expect(p.spendingTotals).toEqual([
+      { categoryId: "hobbies", totalCents: 2_000 },
+      { categoryId: "dining", totalCents: 1_200 },
+      { categoryId: "coffee", totalCents: 450 },
+    ]);
+    const seen = JSON.stringify(p);
+    for (const word of ["groceries", "8000", "weekly shop", "date night", "Gymnastics", "p-gymnastics", "30000", "job-income", "paycheck"]) {
+      expect(seen).not.toContain(word);
+    }
+  });
+});

@@ -7,6 +7,8 @@ import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
 import { canAct, canGrant, canReviewConversation, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
 import { cleanReportText, validateReportInput } from "../../shared/reports";
 import type { AuditEntry, ChatMessage, ChatReport, PrivateEntry } from "../../shared/types";
+import type { BudgetStanding } from "../../shared/privacy";
+import type { GroupRef } from "./services/user-service";
 import { normalizeUsername, validateNewUsername, validateUsername } from "../../shared/username";
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
 import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
@@ -696,6 +698,14 @@ async function notifyModerators(env: Env, report: ChatReport): Promise<void> {
 
 // ----- public profiles -----
 
+/** A user's rows on their budget challenges' latest boards. A group that fails is left out rather than failing the profile. */
+async function budgetStandings(env: Env, groups: readonly GroupRef[], userId: string): Promise<BudgetStanding[]> {
+  const rows = await Promise.all(
+    groups.filter((g) => g.type === "budget").map((g) => unwrap(groupObj(env, g.id).budgetStanding(userId)).catch(() => null)),
+  );
+  return rows.filter((r): r is BudgetStanding => r !== null);
+}
+
 /** Resolves "@name" (or "name") to a user, or 404. */
 async function findUser(env: Env, raw: unknown): Promise<Person> {
   const name = validateUsername(normalizeUsername(String(raw ?? "")));
@@ -720,7 +730,8 @@ router.on("GET", "/api/users/:username", async (ctx, params) => {
   const user = await discoverUser(ctx.env, params.username, viewerId);
   // Who is looking decides what they see (friends and challenge members may see more; see shared/privacy.ts).
   const viewer = viewerId ? { userId: viewerId, groupIds: (await unwrap(userObj(ctx.env, viewerId).listGroups())).map((g) => g.id) } : undefined;
-  return json(await unwrap(userObj(ctx.env, user.userId).getPublicProfile(viewer)));
+  const owner = userObj(ctx.env, user.userId);
+  return json(await unwrap(owner.getPublicProfile(viewer, ctx.now, await budgetStandings(ctx.env, await unwrap(owner.listGroups()), user.userId))));
 });
 
 // ----- friends & blocking -----

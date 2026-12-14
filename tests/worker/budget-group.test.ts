@@ -192,6 +192,18 @@ describe("weekly budget snapshots", () => {
     expect((await g.budgetSnapshots(bob.userId)).weeks.map((w) => w.weekId)).toEqual(["2026-12-06"]);
   });
 
+  it("gives a member's standing for their profile from the latest board, and none before the first", async () => {
+    const { g } = await twoWeeks();
+    expect(await g.budgetStanding(bob.userId)).toBeNull();
+    await g.tick(at("2026-12-13T09:00:00Z"));
+    expect(await g.budgetStanding(bob.userId)).toEqual({
+      groupId: "g-budget", name: "No-Takeout Fortnight", rank: 2, memberCount: 2, pctLeft: -100 / 7, weekEnd: "2026-12-12", final: false,
+    });
+    await g.tick(at("2026-12-20T09:00:00Z"));
+    // Final: Alice $105 of $140 (25% left).
+    expect(await g.budgetStanding(alice.userId)).toMatchObject({ rank: 1, pctLeft: 25, weekEnd: "2026-12-19", final: true });
+  });
+
   it("locks the published week: later spending for it is refused", async () => {
     const { g } = await twoWeeks();
     await g.tick(at("2026-12-13T09:00:00Z"));
