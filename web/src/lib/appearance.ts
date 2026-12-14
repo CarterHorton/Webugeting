@@ -30,3 +30,13 @@ export function savedAppearance(): Appearance {
     return DEFAULT_APPEARANCE;
   }
 }
+
+/** Signed out: back to the default look, and this device forgets the last account's. */
+export function forgetAppearance(): void {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // Storage can be off; nothing was saved then.
+  }
+  applyAppearance(DEFAULT_APPEARANCE, false);
+}
