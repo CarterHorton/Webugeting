@@ -35,11 +35,14 @@ function DashboardOrWelcome() {
 }
 
 export function App() {
-  const { me, logout } = useAuth();
+  const { me, loading, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // The public homepage runs edge to edge under a frosted, sticky top bar.
+  const landing = pathname === "/" && !me && !loading;
   return (
     <>
-      <header className="topbar">
+      <header className={landing ? "topbar topbar-landing" : "topbar"}>
         <Link to="/" className="brand" aria-label="CachedOut home">
           <Wordmark />
         </Link>
@@ -64,7 +67,7 @@ export function App() {
             </>
           ) : (
             <>
-              <NavLink to="/login">Sign in</NavLink>
+              <NavLink to="/login" className="signin">Sign in</NavLink>
               <NavLink to="/register" className="button">
                 Join free
               </NavLink>
@@ -72,7 +75,7 @@ export function App() {
           )}
         </nav>
       </header>
-      <main>
+      <main className={landing ? "wide" : undefined}>
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />

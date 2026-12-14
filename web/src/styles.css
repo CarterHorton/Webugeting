@@ -429,62 +429,200 @@ body, .card, .topbar { transition: background-color var(--dur-slow), border-colo
 .report p { margin: 0.4rem 0; }
 .reported-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-primary); background: var(--surface-0); border-radius: 6px; padding: 0.5rem 0.75rem; }
 
-/* ----- public homepage (signed out). Mobile first; the reduce-motion rules above turn the race off. ----- */
-.landing { display: flex; flex-direction: column; gap: 3rem; }
-.landing h2 { font-size: clamp(1.35rem, 5vw, 1.75rem); letter-spacing: -0.02em; margin-bottom: 1rem; }
-.landing h3 { margin: 0.25rem 0 0.35rem; font-size: 1.02rem; }
+/* ----- public homepage (signed out), from the kit's Homepage frames. Colors follow the theme. -----
+ * Wide screens get the intro: bars race in, climb, the coin lands, the stage blurs back and the copy rises.
+ * Phones (700px and under) skip the intro. Still motion (device or account) shows the end state. */
+main.wide { max-width: none; padding: 0; }
+.topbar-landing {
+  position: sticky; top: 0; z-index: 50; padding: 0 max(1.25rem, calc((100% - 1120px) / 2)); min-height: 72px;
+  background: color-mix(in srgb, var(--border-strong) 40%, transparent); border-bottom-color: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%);
+}
+.topbar-landing nav a.signin { color: var(--text-primary); font-weight: 500; }
+@media (max-width: 480px) { .topbar-landing nav a.signin { display: none; } }
+
+.landing { position: relative; isolation: isolate; overflow-x: clip; }
+.landing h2 { font-size: clamp(1.875rem, 4vw + 0.5rem, 2.75rem); font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; margin: 0; }
+.landing h3 { margin: 0; font-size: 1.15rem; font-weight: 600; letter-spacing: -0.02em; }
 .landing p { margin: 0; }
-.lp-prompt { color: var(--text-faint); margin: 0 0 0.5rem !important; }
-.lp-lede { color: var(--text-secondary); font-size: 1.08rem; max-width: 560px; }
-.lp-ctas { margin-top: 1.25rem; }
-.lp-ctas .button { min-width: 8rem; }
+.lp-wrap { max-width: 1200px; margin: 0 auto; padding: 0 clamp(1.25rem, 4vw, 2.5rem); box-sizing: border-box; }
+.lp-deleted { margin: 1.5rem 0 0; }
+.lp-section { padding: 0 0 clamp(4rem, 9vw, 7rem); }
+.lp-head { display: flex; flex-direction: column; gap: 0.875rem; margin-bottom: 1.75rem; }
+.lp-prompt { font-size: 0.875rem; color: var(--text-secondary); }
+.lp-sub { font-size: 1.05rem; line-height: 1.6; color: var(--text-secondary); max-width: 460px; }
+.lp-big { min-height: 52px; padding: 0 1.75rem; font-size: 1rem; }
+.lp-ctas { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; }
 
-.lp-hero { display: grid; gap: 2rem; padding-top: 1rem; }
-.lp-hero h1 { font-size: clamp(2rem, 9vw, 3.25rem); line-height: 1.08; letter-spacing: -0.035em; margin-bottom: 1rem; }
-.lp-hero-copy > * { animation: wb-rise var(--dur-slow) var(--ease) both; }
-.lp-hero-copy > :nth-child(2) { animation-delay: 80ms; }
-.lp-hero-copy > :nth-child(3) { animation-delay: 160ms; }
-.lp-hero-copy > :nth-child(4) { animation-delay: 240ms; }
-@media (min-width: 900px) {
-  .lp-hero { grid-template-columns: 1.1fr 1fr; align-items: center; padding-top: 2.5rem; }
+/* Hero */
+.lp-hero { position: relative; padding: 2.5rem 0 4rem; }
+.lp-hero-copy {
+  position: relative; z-index: 2; max-width: 920px; margin: 0 auto; padding: 0 clamp(1.25rem, 4vw, 2rem); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 1.25rem;
 }
+.lp-hero h1 { margin: 0; font-size: clamp(2.5rem, 6vw + 0.5rem, 4.5rem); font-weight: 600; letter-spacing: -0.035em; line-height: 1.04; text-wrap: balance; }
+.lp-hero .lp-lede { font-size: clamp(1.05rem, 0.6vw + 0.9rem, 1.25rem); line-height: 1.55; color: var(--text-secondary); max-width: 640px; }
+.lp-hero-prompt { font-size: 0.9rem; line-height: 20px; display: inline-flex; align-items: center; }
+.lp-typed { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; }
+.lp-flag { display: inline-flex; align-items: center; width: 11ch; }
+.lp-flag-text { color: var(--text-primary); white-space: pre; }
+.lp-caret { display: inline-block; flex-shrink: 0; width: 9px; height: 18px; margin-left: 4px; background: var(--glow); animation: wb-blink 1.1s steps(1) infinite; }
+.lp-jump { align-self: flex-start; font-size: 0.95rem; font-weight: 500; text-underline-offset: 4px; padding: 6px 0; }
+.lp-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; font-size: 0.75rem; color: var(--text-faint); }
+.lp-checks li::before { content: "✓ "; color: var(--glow); }
+.lp-in { animation: lp-rise .7s var(--ease) both; }
+.lp-stage { display: none; }
 
-/* The example race: the Podium mark's three leaning bars, with overtaking, then the coin lands. */
-.lp-race { margin: 0; display: flex; flex-direction: column; gap: 1rem; }
-.lp-race-label { color: var(--text-faint); display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
-.lp-tag { text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.72rem; color: var(--glow); border: 1px solid currentColor; border-radius: var(--radius-sm); padding: 0.1rem 0.45rem; }
-.lp-podium { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; align-items: end; border-bottom: 1px solid var(--border-strong); padding: 0 0.5rem; }
-.lp-lane { display: flex; flex-direction: column; align-items: center; }
-.lp-track { height: 170px; width: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 0.35rem; }
-.lp-name { color: var(--text-secondary); white-space: nowrap; }
-.lp-bar {
-  display: block; width: min(64px, 100%); height: calc(var(--h) * 120px); background: var(--logo-side);
-  border-radius: 2px; transform: skewX(-10deg); animation: 2.4s var(--ease) 300ms both;
+@media (min-width: 701px) {
+  .topbar-landing { animation: lp-fade .6s ease 2.7s both; }
+  .lp-hero { height: clamp(600px, calc(90vh - 72px), 980px); padding: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .lp-hero-copy { align-items: center; text-align: center; gap: 1.625rem; }
+  .lp-jump { align-self: center; }
+  .lp-checks { display: none; }
+  .lp-ctas { justify-content: center; }
+  .lp-typed { animation: lp-type .45s steps(11, end) 2.85s both; }
+  .lp-hero h1 { animation-delay: 3.1s; }
+  .lp-hero .lp-lede { animation-delay: 3.3s; }
+  .lp-hero .lp-ctas { animation-delay: 3.5s; }
+  .lp-hero .lp-jump { animation-delay: 3.7s; }
+
+  .lp-stage { display: block; position: absolute; inset: 0; pointer-events: none; animation: lp-blur .9s ease-in-out 2.45s both; }
+  .lp-podium { position: absolute; left: 50%; bottom: 12%; width: 0; height: 0; }
+  .lp-racers { position: absolute; left: -230px; bottom: 0; display: flex; align-items: flex-end; gap: 28px; transform: skewX(-10deg); }
+  .lp-racer { position: relative; width: 128px; display: flex; align-items: flex-end; animation: 1.15s cubic-bezier(.2,.75,.25,1) both; }
+  .lp-r1 { height: 300px; animation-name: lp-in1; }
+  .lp-r2 { height: 400px; animation-name: lp-in2; }
+  .lp-r3 { height: 200px; animation-name: lp-in3; }
+  .lp-streak {
+    position: absolute; right: 100%; bottom: 8px; width: 60vw; height: 40px; animation: lp-streak 1.15s ease-out both;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--logo-side) 22%, transparent));
+  }
+  .lp-r2 .lp-streak { width: 70vw; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--logo-accent) 35%, transparent)); }
+  .lp-r3 .lp-streak { width: 50vw; }
+  .lp-bar { width: 100%; height: 100%; border-radius: 8px; background: var(--logo-side); transform-origin: 50% 100%; animation: 1.1s ease-in-out 1.1s both; }
+  .lp-b1 { animation-name: lp-up1; }
+  .lp-b2 { animation-name: lp-up2; background: var(--logo-accent); }
+  .lp-b3 { animation-name: lp-up3; }
+  .lp-coin {
+    position: absolute; left: 50%; top: -84px; width: 52px; height: 52px; margin-left: -26px; border-radius: 50%;
+    background: var(--logo-accent); animation: lp-coin .5s cubic-bezier(.3,1.5,.5,1) 2.15s both;
+  }
 }
-.place-1 .lp-bar { background: var(--logo-accent); animation-name: lp-race-1; }
-.place-2 .lp-bar { animation-name: lp-race-2; }
-.place-3 .lp-bar { animation-name: lp-race-3; }
-.lp-place { color: var(--text-faint); font-size: 0.8rem; padding: 0.3rem 0; }
-.place-1 .lp-place { color: var(--glow); font-weight: 700; }
-.lp-coin { width: 16px; height: 16px; border-radius: 50%; background: var(--logo-accent); animation: wb-pop var(--dur-slow) var(--ease) 2.75s both; }
-/* Jordan leads early, Maya surges past late, Sam holds third. Heights end at their final totals. */
-@keyframes lp-race-1 { 0% { height: 0; } 35% { height: 30px; } 65% { height: 78px; } 100% { height: 120px; } }
-@keyframes lp-race-2 { 0% { height: 0; } 35% { height: 58px; } 65% { height: 84px; } 100% { height: calc(var(--h) * 120px); } }
-@keyframes lp-race-3 { 0% { height: 0; } 35% { height: 40px; } 65% { height: 56px; } 100% { height: calc(var(--h) * 120px); } }
-.lp-board { margin: 0; }
-.lp-board caption { color: var(--text-faint); font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.72rem; }
-.lp-board td { font-size: 0.95rem; }
+@media (min-width: 701px) and (prefers-reduced-motion: reduce) { .lp-stage { filter: blur(18px); opacity: .3; } .lp-streak { opacity: 0; } }
+@media (min-width: 701px) { :root[data-motion="reduce"] .lp-stage { filter: blur(18px); opacity: .3; } :root[data-motion="reduce"] .lp-streak { opacity: 0; } }
 
-.lp-grid { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--gap); }
-.lp-grid > .card { margin: 0; }
-.lp-grid p, .lp-grid dd { color: var(--text-secondary); margin: 0; }
-@media (min-width: 640px) { .lp-grid { grid-template-columns: repeat(2, 1fr); } }
-@media (min-width: 960px) { .lp-grid { grid-template-columns: repeat(3, 1fr); } }
-.lp-meaning dt { color: var(--glow); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 0.35rem; }
-.lp-num { color: var(--glow); font-size: 0.8rem; }
-.lp-features .card { border-left: 2px solid var(--primary); }
+@keyframes lp-in1 { 0% { transform: translateX(-120vw); } 55% { transform: translateX(-26vw); } 100% { transform: translateX(0); } }
+@keyframes lp-in2 { 0% { transform: translateX(-135vw); } 55% { transform: translateX(-22vw); } 100% { transform: translateX(0); } }
+@keyframes lp-in3 { 0% { transform: translateX(-100vw); } 55% { transform: translateX(-30vw); } 100% { transform: translateX(0); } }
+@keyframes lp-streak { 0% { opacity: .85; } 70% { opacity: .5; } 100% { opacity: 0; } }
+@keyframes lp-up1 { 0% { transform: scaleY(.19); } 30% { transform: scaleY(.5); } 60% { transform: scaleY(.93); } 85% { transform: scaleY(.97); } 100% { transform: scaleY(1); } }
+@keyframes lp-up2 { 0% { transform: scaleY(.14); } 30% { transform: scaleY(.3); } 60% { transform: scaleY(.65); } 85% { transform: scaleY(1.05); } 100% { transform: scaleY(1); } }
+@keyframes lp-up3 { 0% { transform: scaleY(.28); } 30% { transform: scaleY(1.15); } 60% { transform: scaleY(1.05); } 85% { transform: scaleY(.975); } 100% { transform: scaleY(1); } }
+@keyframes lp-coin { 0% { opacity: 0; transform: translateY(-40px) scale(.5); } 60% { opacity: 1; transform: translateY(4px) scale(1.08); } 100% { opacity: 1; transform: none; } }
+@keyframes lp-blur { 0% { filter: blur(0); opacity: 1; transform: scale(1); } 100% { filter: blur(18px); opacity: .3; transform: scale(1.06); } }
+@keyframes lp-rise { 0% { opacity: 0; transform: translateY(18px); } 100% { opacity: 1; transform: none; } }
+@keyframes lp-fade { 0% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes lp-type { 0% { width: 0; } 100% { width: 11ch; } }
 
-.lp-why h2 { font-size: clamp(1.6rem, 7vw, 2.4rem); line-height: 1.12; max-width: 720px; }
-.lp-close { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.5rem; padding: 2.5rem var(--pad); margin: 0; }
-.lp-close h2 { color: var(--tint-text); max-width: 520px; margin: 0.5rem 0 0; }
+/* Example board */
+.lp-split { display: flex; flex-wrap: wrap; align-items: center; gap: clamp(2.5rem, 5vw, 3.5rem); }
+.lp-split-copy { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+.lp-split-board { flex: 1 1 440px; min-width: 0; max-width: 500px; }
+.lp-earners { padding-top: 2.5rem; }
+.lp-top .bars { margin: 0; }
+.lp-top p { color: var(--text-secondary); }
+.lp-top .lp-updated { font-size: 0.7rem; color: var(--text-faint); }
+.lp-board { margin: 0; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.lp-board-top { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 0.75rem; color: var(--text-faint); }
+.lp-dot { width: 8px; height: 8px; background: var(--glow); }
+.lp-path { color: var(--text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-example { white-space: nowrap; }
+.lp-example { margin-left: auto; }
+.lp-board-mark { padding: 20px 16px 8px; display: flex; justify-content: center; }
+.lp-mark { overflow: visible; }
+/* Bars start low and the coin hidden until the board scrolls into view (.play), then they bounce up. */
+.lp-mb { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(.05); }
+.lp-mcoin { opacity: 0; }
+.lp-board.play .lp-mb { transform: none; animation: 1.5s ease-in-out both; }
+.lp-board.play .lp-mb3 { animation-name: lp-k3; }
+.lp-board.play .lp-mb2 { animation-name: lp-k2; }
+.lp-board.play .lp-mb1 { animation-name: lp-k1; }
+.lp-mcoin { transform-box: fill-box; transform-origin: 50% 50%; }
+.lp-board.play .lp-mcoin { opacity: 1; animation: lp-mcoin 560ms cubic-bezier(.3,1.5,.5,1) 1.45s both; }
+.lp-glint { transform-box: fill-box; transform-origin: 50% 50%; }
+.lp-board.play .lp-glint { animation: lp-glint 620ms ease-out 1.95s both; }
+@keyframes lp-k3 { 0% { transform: scaleY(.07); } 25% { transform: scaleY(1.43); } 50% { transform: scaleY(1.14); } 72% { transform: scaleY(.93); } 86% { transform: scaleY(1.02); } 100% { transform: scaleY(1); } }
+@keyframes lp-k2 { 0% { transform: scaleY(.05); } 25% { transform: scaleY(.82); } 50% { transform: scaleY(1.18); } 72% { transform: scaleY(1.05); } 86% { transform: scaleY(.98); } 100% { transform: scaleY(1); } }
+@keyframes lp-k1 { 0% { transform: scaleY(.03); } 25% { transform: scaleY(.4); } 50% { transform: scaleY(.8); } 72% { transform: scaleY(1.07); } 86% { transform: scaleY(.98); } 100% { transform: scaleY(1); } }
+@keyframes lp-mcoin { 0% { opacity: 0; transform: translateY(-16px) scale(.5); } 60% { opacity: 1; transform: translateY(1.5px) scale(1.08); } 80% { transform: translateY(-1px) scale(.98); } 100% { opacity: 1; transform: none; } }
+@keyframes lp-glint { 0% { opacity: 0; transform: scale(.3) rotate(0deg); } 40% { opacity: 1; transform: scale(1.1) rotate(45deg); } 100% { opacity: 0; transform: scale(.6) rotate(90deg); } }
+.lp-rows { list-style: none; margin: 0; padding: 8px 12px 16px; display: flex; flex-direction: column; gap: 4px; }
+.lp-rows li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid transparent; }
+.lp-rows li.you { background: var(--tint); border-color: var(--primary); }
+.lp-rank { width: 34px; font-size: 0.8rem; color: var(--text-faint); }
+.lp-avatar { width: 30px; height: 30px; flex-shrink: 0; border-radius: 50%; background: var(--track); color: var(--text-secondary); font-size: 0.7rem; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.lp-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lp-user { font-size: 0.875rem; font-weight: 600; }
+.lp-you { color: var(--tint-text); font-size: 0.7rem; }
+.lp-hustle { font-size: 0.7rem; color: var(--text-faint); }
+.lp-amt { font-size: 0.875rem; font-weight: 700; }
+.lp-board-foot { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 0.7rem; color: var(--text-faint); }
+
+/* Cards */
+.lp-cards, .lp-feats { list-style: none; margin: 0; padding: 0; }
+.lp-cards { display: flex; flex-wrap: wrap; gap: 1rem; }
+.lp-cards > .lp-card { flex: 1 1 260px; min-width: 0; }
+.lp-feats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 900px) { .lp-feats { grid-template-columns: minmax(0, 1fr); } }
+.lp-card { display: flex; flex-direction: column; gap: 0.75rem; padding: 1.5rem; margin: 0; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); }
+.lp-card p, .lp-card dd { margin: 0; font-size: 1rem; line-height: 1.55; color: var(--text-secondary); }
+.lp-feats p { font-size: 0.95rem; }
+.lp-word { font-family: "Barlow Condensed", var(--font-sans); font-style: italic; font-weight: 800; font-size: 2.125rem; line-height: 1; text-transform: uppercase; }
+.lp-num { font-size: 0.8rem; color: var(--glow); }
+.lp-icon { width: 44px; height: 44px; border-radius: var(--radius-sm); background: var(--tint); color: var(--glow); display: flex; align-items: center; justify-content: center; }
+
+/* Scroll-in: cards alternate from the left and the right, where the browser can tie it to scrolling. */
+@supports (animation-timeline: view()) {
+  .lp-rv-l, .lp-rv-r { animation: var(--ease) both; animation-timeline: view(); animation-range: entry 0% entry 90%; }
+  .lp-rv-l { animation-name: lp-from-l; }
+  .lp-rv-r { animation-name: lp-from-r; }
+}
+@keyframes lp-from-l { 0% { opacity: 0; transform: translateX(-120px); } 100% { opacity: 1; transform: none; } }
+/* Still motion: show the board's mark as it ends. */
+@media (prefers-reduced-motion: reduce) { .lp-mb { transform: none; } .lp-mcoin { opacity: 1; } }
+:root[data-motion="reduce"] .lp-mb { transform: none; }
+:root[data-motion="reduce"] .lp-mcoin { opacity: 1; }
+@keyframes lp-from-r { 0% { opacity: 0; transform: translateX(120px); } 100% { opacity: 1; transform: none; } }
+
+/* Why join */
+.lp-why { display: flex; flex-wrap: wrap; gap: clamp(2rem, 5vw, 4rem); }
+.lp-why-copy { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 0.875rem; }
+.lp-why-list { flex: 1 1 440px; min-width: 0; list-style: none; margin: 0; padding: 0; }
+.lp-why-list li { display: flex; gap: 1rem; padding: 1.25rem 0; border-top: 1px solid var(--border); }
+.lp-why-list li > div { display: flex; flex-direction: column; gap: 0.375rem; }
+.lp-why-list .lp-num { padding-top: 3px; }
+.lp-why-list p { font-size: 0.95rem; line-height: 1.55; color: var(--text-secondary); }
+
+/* Closing call to action */
+.lp-close {
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1.375rem;
+  padding: clamp(2.75rem, 7vw, 4.5rem) clamp(1.25rem, 4vw, 2.5rem); background: var(--tint); border: 1px solid var(--primary); border-radius: var(--radius); color: var(--tint-text);
+}
+.lp-close h2 { max-width: 640px; color: var(--text-primary); }
+.lp-close p { max-width: 520px; line-height: 1.55; }
+.lp-close .lp-prompt { color: var(--tint-text); }
 .lp-close .lp-ctas { justify-content: center; }
+.lp-close-mark { display: none; }
+@media (max-width: 700px) { .lp-close-mark { display: block; } }
+.lp-ring { border-color: var(--glow); }
+.lp-login { color: var(--text-primary); font-weight: 500; padding: 12px 4px; }
+
+/* Footer */
+.lp-foot { border-top: 1px solid var(--border); background: var(--surface-1); }
+.lp-foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 2rem; padding-top: 1.75rem; padding-bottom: 1.75rem; }
+.lp-foot .mark { display: none; }
+.lp-foot .wordmark { font-size: 1.25rem; }
+.lp-spacer { flex: 1; }
+.lp-foot nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 0.75rem; }
+.lp-foot nav a { color: var(--text-secondary); }
+.lp-foot .faint { font-size: 0.75rem; }
