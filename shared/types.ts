@@ -1,3 +1,4 @@
+import type { ChallengeType } from "./challenge";
 import type { Appearance } from "./appearance";
 import type { HustleProfile, HustleSuggestion, OnboardingStep } from "./onboarding";
 import type { ReportReason } from "./reports";
@@ -64,6 +65,7 @@ export interface GroupMember {
 
 export interface GroupSummary {
   id: string;
+  type: ChallengeType;
   name: string;
   status: GroupStatus;
   startDate: string;

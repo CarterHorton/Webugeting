@@ -31,7 +31,19 @@ describe("validateEntryInput", () => {
 describe("validateGroupInput", () => {
   it("computes the end date from a duration", () => {
     const r = validateGroupInput({ name: "Winter Hustle", startDate: "2026-12-08", duration: { amount: 3, unit: "weeks" } }, "2026-12-08");
-    expect(r).toEqual({ ok: true, value: { name: "Winter Hustle", description: "", startDate: "2026-12-08", endDate: "2026-12-29", trackExpenses: false } });
+    expect(r).toEqual({ ok: true, value: { type: "hustle", name: "Winter Hustle", description: "", startDate: "2026-12-08", endDate: "2026-12-29", trackExpenses: false } });
+  });
+
+  it("makes a hustle challenge unless told otherwise, and refuses unknown types", () => {
+    const base = { name: "Winter Hustle", startDate: "2026-12-08", duration: { amount: 3, unit: "weeks" } };
+    expect(validateGroupInput({ ...base, type: "hustle" }, "2026-12-08")).toMatchObject({ ok: true, value: { type: "hustle" } });
+    expect(validateGroupInput({ ...base, type: "poker" }, "2026-12-08")).toEqual({ ok: false, error: "Choose a challenge type" });
+    expect(validateGroupInput({ ...base, type: 1 }, "2026-12-08").ok).toBe(false);
+  });
+
+  it("does not create budget challenges yet", () => {
+    const base = { name: "No-Takeout Month", startDate: "2026-12-08", duration: { amount: 4, unit: "weeks" } };
+    expect(validateGroupInput({ ...base, type: "budget" }, "2026-12-08")).toEqual({ ok: false, error: "Budget challenges are coming soon" });
   });
 
   it("accepts a start date of 'today' for users whose local date is behind UTC", () => {

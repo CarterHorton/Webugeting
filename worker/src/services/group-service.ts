@@ -1,4 +1,5 @@
 import { validateCustomCategory, type Category } from "../../../shared/categories";
+import { challengeTypeOf, type ChallengeType } from "../../../shared/challenge";
 import { buildWeeklySnapshot, metricFor, removeFromSnapshot, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { addDays, isEntryDateLocked, latestPublishableWeek, toIsoDate, weekIdForDate } from "../../../shared/time";
 import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupStatus, GroupSummary } from "../../../shared/types";
@@ -8,6 +9,8 @@ import type { EncryptedStore } from "../storage/encrypted-store";
 
 export interface GroupMeta {
   id: string;
+  /** Missing on groups created before types existed (= "hustle"); read it with `challengeTypeOf`. */
+  type?: ChallengeType;
   name: string;
   description: string;
   ownerId: string;
@@ -24,6 +27,7 @@ export interface GroupMeta {
 
 export interface NewGroup {
   id: string;
+  type: ChallengeType;
   name: string;
   description: string;
   startDate: string;
@@ -91,6 +95,7 @@ export class GroupService {
     if (await this.store.get("meta")) throw conflict("Group already exists");
     const meta: GroupMeta = {
       id: g.id,
+      type: g.type,
       name: g.name,
       description: g.description,
       ownerId: g.owner.userId,
@@ -112,6 +117,7 @@ export class GroupService {
     const [meta, members] = await Promise.all([this.meta(), this.members()]);
     return {
       id: meta.id,
+      type: challengeTypeOf(meta),
       name: meta.name,
       status: groupStatus(meta, now),
       startDate: meta.startDate,
