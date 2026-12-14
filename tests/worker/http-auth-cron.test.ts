@@ -180,6 +180,9 @@ describe("runDaily", () => {
       getNotificationEmail: async (u) => (u === "u1" ? { email: "a@x.co", username: "alice" } : null),
       sendEmail: async (m) => void sent.push(m.to),
       groupUrl: (id) => `https://app/groups/${id}`,
+      listRecurringUsers: async () => [],
+      runRecurring: async () => ({ created: 0, rules: 0 }),
+      forgetRecurringUser: async () => {},
       ...overrides,
     };
   }

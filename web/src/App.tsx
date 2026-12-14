@@ -15,6 +15,7 @@ import { Profile } from "./pages/Profile";
 import { Register } from "./pages/Register";
 import { ResetPassword } from "./pages/ResetPassword";
 import { Settings } from "./pages/Settings";
+import { Spending } from "./pages/Spending";
 import { Admin } from "./pages/Admin";
 import { Onboarding } from "./pages/Onboarding";
 import { Wordmark } from "./components/Logo";
@@ -50,6 +51,7 @@ export function App() {
           {me ? (
             <>
               <NavLink to="/dashboard">Dashboard</NavLink>
+              <NavLink to="/spending">Spending</NavLink>
               <NavLink to="/friends">Friends</NavLink>
               <NavLink to="/messages">Messages</NavLink>
               <NavLink to={`/u/${me.username}`}>@{me.username}</NavLink>
@@ -89,6 +91,7 @@ export function App() {
           <Route path="/welcome" element={<RequireAuth><Onboarding /></RequireAuth>} />
           <Route path="/groups/new" element={<RequireAuth><CreateGroup /></RequireAuth>} />
           <Route path="/groups/:id" element={<RequireAuth><GroupPage /></RequireAuth>} />
+          <Route path="/spending" element={<RequireAuth><Spending /></RequireAuth>} />
           <Route path="/friends" element={<RequireAuth><Friends /></RequireAuth>} />
           <Route path="/messages" element={<RequireAuth><Messages /></RequireAuth>} />
           <Route path="/messages/:username" element={<RequireAuth><Messages /></RequireAuth>} />

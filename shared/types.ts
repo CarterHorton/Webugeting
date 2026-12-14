@@ -43,6 +43,8 @@ export interface OnboardingSummary {
 
 export interface PrivateEntry {
   id: string;
+  /** "income" is private "Job / other income" (shared/income.ts); missing means a hustle entry. */
+  kind?: "hustle" | "income";
   amountCents: number;
   /** Missing on entries logged before expense tracking existed (treat as 0). */
   expenseCents?: number;

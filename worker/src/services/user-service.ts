@@ -16,6 +16,7 @@ import {
 import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
 import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
+import { hustleEntries } from "../../../shared/income";
 import { isEntryDateLocked } from "../../../shared/time";
 import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX } from "../../../shared/validation";
@@ -25,6 +26,7 @@ import { isClientLocked, recordAttempt, type LoginBook } from "./lockout";
 import { PasswordResetService } from "./password-reset";
 import { InboxService } from "./direct-chat-service";
 import { SocialService } from "./social-service";
+import { SpendingService } from "./spending-service";
 
 export interface UserRecord {
   userId: string;
@@ -86,11 +88,14 @@ export class UserService {
   readonly social: SocialService;
   /** Direct-message inbox (the messages themselves live in DirectChatDO). */
   readonly inbox: InboxService;
+  /** Spending ledger, check-ins, personal subcategories and recurring rules (personal budgeting). */
+  readonly spending: SpendingService;
   private readonly resets: PasswordResetService;
 
   constructor(private readonly store: EncryptedStore) {
     this.social = new SocialService(store, () => this.isActive());
     this.inbox = new InboxService(store, () => this.isActive());
+    this.spending = new SpendingService(store, () => this.isActive());
     this.resets = new PasswordResetService(store);
   }
 
@@ -465,7 +470,8 @@ export class UserService {
 
   async getPublicProfile(): Promise<PublicProfile> {
     const r = await this.record();
-    const entries = await this.listEntries();
+    // Private "Job / other income" never appears on a profile.
+    const entries = hustleEntries(await this.listEntries());
     const hustle = await this.hustleProfile();
     const full = {
       username: r.username,

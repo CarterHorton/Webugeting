@@ -1,7 +1,8 @@
 import { isDefaultCategory } from "../../shared/categories";
 import { validateEmail } from "../../shared/email";
+import { INCOME_CATEGORY_ID, validateIncomeInput } from "../../shared/income";
 import { checkPassword } from "../../shared/password";
-import { toIsoDate } from "../../shared/time";
+import { isValidIsoDate, toIsoDate } from "../../shared/time";
 import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
 import { canAct, canGrant, canReviewConversation, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
 import { cleanReportText, validateReportInput } from "../../shared/reports";
@@ -477,6 +478,22 @@ router.on("POST", "/api/me/entries", async (ctx) => {
   const s = await requireSession(ctx);
   const env = ctx.env;
   const body = await readJson(ctx.request);
+  // Private "Job / other income": stored only in the user's own object. Never sent to a group or global stats.
+  if (body.kind === "income") {
+    const v = validateIncomeInput(body, ctx.now);
+    if (!v.ok) throw badRequest(v.error);
+    const entry: PrivateEntry = {
+      id: randomId(),
+      kind: "income",
+      ...v.value,
+      categoryId: INCOME_CATEGORY_ID,
+      shareNote: false,
+      groupIds: [],
+      createdAt: ctx.now,
+    };
+    await unwrap(userObj(env, s.userId).addEntry(entry));
+    return json({ entry, errors: [] }, { status: 201 });
+  }
   const groupIds = Array.isArray(body.groupIds) ? [...new Set(body.groupIds.filter((g): g is string => typeof g === "string"))] : [];
   if (groupIds.length > 20) throw badRequest("Too many groups selected");
 
@@ -516,6 +533,88 @@ router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
   const entry = await unwrap(userObj(env, s.userId).deleteEntry(id, ctx.now));
   for (const gid of entry.groupIds) await unwrap(groupObj(env, gid).removeEntry(s.userId, id, ctx.now));
   if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalContributionCents(entry), entry.date, -1));
+  return json({ ok: true });
+});
+
+// ----- personal budgeting: spending ledger (docs/BUDGET_CHALLENGE.md §2-3) -----
+// Spending stays in the user's own object: it never goes to groups, profiles or global stats here.
+
+function requireDate(params: Params, key: string): string {
+  const v = params[key];
+  if (!v || !isValidIsoDate(v)) throw new AppError(404, "Not found");
+  return v;
+}
+
+const SUBCATEGORY_ID_RE = /^p-[a-z0-9-]{1,40}$/;
+
+router.on("GET", "/api/me/spending/entries", async (ctx) => {
+  const s = await requireSession(ctx);
+  const range = { startDate: ctx.url.searchParams.get("from") ?? "", endDate: ctx.url.searchParams.get("to") ?? "" };
+  return json(await unwrap(userObj(ctx.env, s.userId).spendingLedger(range)));
+});
+
+router.on("POST", "/api/me/spending/entries", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  return json(await unwrap(userObj(ctx.env, s.userId).addSpending(body, randomId(), ctx.now)), { status: 201 });
+});
+
+router.on("DELETE", "/api/me/spending/entries/:date/:id", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).deleteSpending(requireDate(params, "date"), requireId(params, "id"), ctx.now));
+  return json({ ok: true });
+});
+
+/** "No counted spending today": one per date, locked with the week like entries. */
+router.on("POST", "/api/me/check-ins", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  return json(await unwrap(userObj(ctx.env, s.userId).checkIn(String(body.date ?? ""), ctx.now)), { status: 201 });
+});
+
+router.on("DELETE", "/api/me/check-ins/:date", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).removeCheckIn(requireDate(params, "date"), ctx.now));
+  return json({ ok: true });
+});
+
+router.on("GET", "/api/me/spending/setup", async (ctx) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).spendingSetup()));
+});
+
+router.on("POST", "/api/me/spending/subcategories", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  return json(await unwrap(userObj(ctx.env, s.userId).addSpendingSubcategory({ label: body.label, parentId: body.parentId })), { status: 201 });
+});
+
+router.on("DELETE", "/api/me/spending/subcategories/:id", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const id = params.id ?? "";
+  if (!SUBCATEGORY_ID_RE.test(id)) throw new AppError(404, "Not found");
+  await unwrap(userObj(ctx.env, s.userId).removeSpendingSubcategory(id));
+  return json({ ok: true });
+});
+
+router.on("PUT", "/api/me/spending/essentials", async (ctx) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).setSpendingEssentials(await readJson(ctx.request))));
+});
+
+/** Recurring spending: saved on the user, who is then listed for the daily job (worker/src/cron.ts). */
+router.on("POST", "/api/me/spending/rules", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  // Listed first: if saving the rule fails, the daily job finds no rules and unlists the user.
+  await unwrap(registry(ctx.env).addRecurringUser(s.userId));
+  const rule = await unwrap(userObj(ctx.env, s.userId).addRecurringRule(body, randomId(), ctx.now));
+  return json(rule, { status: 201 });
+});
+
+router.on("DELETE", "/api/me/spending/rules/:id", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).removeRecurringRule(requireId(params, "id")));
   return json({ ok: true });
 });
 
