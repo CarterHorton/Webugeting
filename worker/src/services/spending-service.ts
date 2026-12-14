@@ -1,11 +1,11 @@
-import { validateSpendingInput, type SpendingEntry } from "../../../shared/spending";
+import { validateSpendingInput, type CheckIn, type SpendingEntry } from "../../../shared/spending";
 import {
   validateEssentialOverride,
   validatePersonalSubcategory,
   type EssentialOverride,
   type PersonalSubcategory,
 } from "../../../shared/spending-categories";
-import { DAY_MS, isEntryDateLocked, isoDateToMs, type DateWindow } from "../../../shared/time";
+import { DAY_MS, isEntryDateLocked, isoDateToMs, validateEntryDate, type DateWindow } from "../../../shared/time";
 import { badRequest, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 
@@ -14,9 +14,16 @@ import type { EncryptedStore } from "../storage/encrypted-store";
  *
  * Storage keys hold only dates and random ids (account deletion erases the whole store):
  * - `spend:<date>:<entryId>`  spending entries, range-listable by date
+ * - `checkin:<date>`          check-ins ("No counted spending today")
  * - `spendcats`               personal subcategories (one list)
  * - `essentials`              the private essential/non-essential override
  */
+/** A user's spending and check-ins for a date range (shared/spending.ts `DayLedger`). */
+export interface SpendingLedger {
+  entries: SpendingEntry[];
+  checkIns: CheckIn[];
+}
+
 export interface SpendingSetup {
   subcategories: PersonalSubcategory[];
   essentials: EssentialOverride;
@@ -49,11 +56,15 @@ export class SpendingService {
     return entry;
   }
 
-  /** Entries dated in [startDate, endDate), newest first. */
-  async listEntries(range: DateWindow): Promise<SpendingEntry[]> {
+  /** Entries (newest first) and check-ins (oldest first) dated in [startDate, endDate). */
+  async ledger(range: DateWindow): Promise<SpendingLedger> {
     checkRange(range);
     const rows = await this.store.list<SpendingEntry>({ start: `spend:${range.startDate}`, end: `spend:${range.endDate}` });
-    return rows.map(([, e]) => e).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+    const checkIns = await this.store.list<CheckIn>({ start: `checkin:${range.startDate}`, end: `checkin:${range.endDate}` });
+    return {
+      entries: rows.map(([, e]) => e).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt),
+      checkIns: checkIns.map(([, c]) => c),
+    };
   }
 
   async deleteEntry(date: string, id: string, now: number): Promise<SpendingEntry> {
@@ -63,6 +74,26 @@ export class SpendingService {
     if (isEntryDateLocked(e.date, now)) throw badRequest(LOCKED);
     await this.store.delete(key);
     return e;
+  }
+
+  // ----- check-ins -----
+
+  /** One per date: checking in again keeps the first one. */
+  async checkIn(date: string, now: number): Promise<CheckIn> {
+    await this.requireActive();
+    const v = validateEntryDate(date, now);
+    if (!v.ok) throw badRequest(v.error);
+    const existing = await this.store.get<CheckIn>(`checkin:${v.value}`);
+    if (existing) return existing;
+    const c: CheckIn = { date: v.value, createdAt: now };
+    await this.store.put(`checkin:${c.date}`, c);
+    return c;
+  }
+
+  async removeCheckIn(date: string, now: number): Promise<void> {
+    if (!(await this.store.get<CheckIn>(`checkin:${date}`))) throw notFound("Check-in not found");
+    if (isEntryDateLocked(date, now)) throw badRequest(LOCKED);
+    await this.store.delete(`checkin:${date}`);
   }
 
   // ----- personal subcategories and the essential override -----

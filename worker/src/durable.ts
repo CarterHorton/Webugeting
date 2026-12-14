@@ -147,8 +147,10 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   // ----- personal budgeting (see services/spending-service.ts) -----
   private async spending() { return (await this.service()).spending; }
   async addSpending(raw: unknown, id: string, now: number) { return capture(async () => (await this.spending()).addEntry(raw, id, now)); }
-  async listSpending(range: DateWindow) { return capture(async () => (await this.spending()).listEntries(range)); }
+  async spendingLedger(range: DateWindow) { return capture(async () => (await this.spending()).ledger(range)); }
   async deleteSpending(date: string, id: string, now: number) { return capture(async () => (await this.spending()).deleteEntry(date, id, now)); }
+  async checkIn(date: string, now: number) { return capture(async () => (await this.spending()).checkIn(date, now)); }
+  async removeCheckIn(date: string, now: number) { return capture(async () => (await this.spending()).removeCheckIn(date, now)); }
   async spendingSetup() { return capture(async () => (await this.spending()).setup()); }
   async addSpendingSubcategory(raw: { label?: unknown; parentId?: unknown }) { return capture(async () => (await this.spending()).addSubcategory(raw)); }
   async removeSpendingSubcategory(id: string) { return capture(async () => (await this.spending()).removeSubcategory(id)); }

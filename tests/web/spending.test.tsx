@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpendingEntry } from "../../shared/spending";
-import { SpendingForm } from "../../web/src/pages/Spending";
+import { CheckInButton, SpendingForm } from "../../web/src/pages/Spending";
 
 afterEach(() => {
   cleanup();
@@ -53,5 +53,32 @@ describe("SpendingForm", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/me/spending/entries");
     expect(JSON.parse(String(init.body))).toMatchObject({ amountCents: 1250, categoryId: "dining", shared: false });
+  });
+});
+
+describe("CheckInButton", () => {
+  it("checks in today with one tap", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ date: "2026-12-14", createdAt: 1 }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = vi.fn();
+    render(<CheckInButton today="2026-12-14" checkIns={[]} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "No counted spending today" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith([{ date: "2026-12-14", createdAt: 1 }]));
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/me/check-ins");
+    expect(JSON.parse(String(init.body))).toEqual({ date: "2026-12-14" });
+  });
+
+  it("shows today's check-in and lets you undo it", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = vi.fn();
+    render(<CheckInButton today="2026-12-14" checkIns={[{ date: "2026-12-14", createdAt: 1 }]} onChange={onChange} />);
+    expect(screen.queryByRole("button", { name: "No counted spending today" })).toBeNull();
+    expect(screen.getByText(/Checked in/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith([]));
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe("/api/me/check-ins/2026-12-14");
   });
 });

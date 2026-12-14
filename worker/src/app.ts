@@ -533,7 +533,7 @@ const SUBCATEGORY_ID_RE = /^p-[a-z0-9-]{1,40}$/;
 router.on("GET", "/api/me/spending/entries", async (ctx) => {
   const s = await requireSession(ctx);
   const range = { startDate: ctx.url.searchParams.get("from") ?? "", endDate: ctx.url.searchParams.get("to") ?? "" };
-  return json({ entries: await unwrap(userObj(ctx.env, s.userId).listSpending(range)) });
+  return json(await unwrap(userObj(ctx.env, s.userId).spendingLedger(range)));
 });
 
 router.on("POST", "/api/me/spending/entries", async (ctx) => {
@@ -545,6 +545,19 @@ router.on("POST", "/api/me/spending/entries", async (ctx) => {
 router.on("DELETE", "/api/me/spending/entries/:date/:id", async (ctx, params) => {
   const s = await requireSession(ctx);
   await unwrap(userObj(ctx.env, s.userId).deleteSpending(requireDate(params, "date"), requireId(params, "id"), ctx.now));
+  return json({ ok: true });
+});
+
+/** "No counted spending today": one per date, locked with the week like entries. */
+router.on("POST", "/api/me/check-ins", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  return json(await unwrap(userObj(ctx.env, s.userId).checkIn(String(body.date ?? ""), ctx.now)), { status: 201 });
+});
+
+router.on("DELETE", "/api/me/check-ins/:date", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).removeCheckIn(requireDate(params, "date"), ctx.now));
   return json({ ok: true });
 });
 

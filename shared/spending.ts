@@ -1,7 +1,7 @@
 import { validateAmountCents } from "./money";
 import { err, ok, type Result } from "./result";
 import { isSpendingCategoryId, type PersonalSubcategory, type SpendingCategoryId } from "./spending-categories";
-import { validateEntryDate } from "./time";
+import { addDays, validateEntryDate, type DateWindow } from "./time";
 import { NOTE_MAX } from "./validation";
 
 /**
@@ -56,4 +56,49 @@ export function validateSpendingInput(
     note,
     shared: r.shared === true,
   });
+}
+
+/** "No counted spending today": one per date per user, covering every challenge. */
+export interface CheckIn {
+  date: string;
+  createdAt: number;
+}
+
+/** What spendingByDay needs from a user's ledger. */
+export interface DayLedger {
+  entries: readonly Pick<SpendingEntry, "date" | "categoryId" | "amountCents" | "recurringRuleId">[];
+  checkIns: readonly Pick<CheckIn, "date">[];
+}
+
+export interface SpendingDay {
+  date: string;
+  /** Spending in the counting categories that day, recurring entries included. */
+  countingCents: number;
+  /** The user entered spending themselves (any category) or checked in. Recurring entries never log a day. */
+  logged: boolean;
+  checkedIn: boolean;
+  /** A check-in and no counting spending. */
+  noSpend: boolean;
+}
+
+/**
+ * One row per date in [range.startDate, range.endDate) for one user, given which base
+ * categories count (e.g. a budget challenge's "what counts"). The building block for scoring.
+ */
+export function spendingByDay(ledger: DayLedger, counting: readonly string[], range: DateWindow): SpendingDay[] {
+  const counts = new Set(counting);
+  const cents = new Map<string, number>();
+  const entered = new Set<string>();
+  for (const e of ledger.entries) {
+    if (counts.has(e.categoryId)) cents.set(e.date, (cents.get(e.date) ?? 0) + e.amountCents);
+    if (!e.recurringRuleId) entered.add(e.date);
+  }
+  const checkedIn = new Set(ledger.checkIns.map((c) => c.date));
+  const days: SpendingDay[] = [];
+  for (let date = range.startDate; date < range.endDate; date = addDays(date, 1)) {
+    const countingCents = cents.get(date) ?? 0;
+    const checked = checkedIn.has(date);
+    days.push({ date, countingCents, logged: checked || entered.has(date), checkedIn: checked, noSpend: checked && countingCents === 0 });
+  }
+  return days;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
-import type { SpendingEntry } from "../../../shared/spending";
+import type { CheckIn, SpendingEntry } from "../../../shared/spending";
 import {
   spendingCategoryLabel,
   type EssentialOverride,
@@ -23,6 +23,7 @@ export function Spending() {
   const today = localToday();
   const month = monthRange(today);
   const [entries, setEntries] = useState<SpendingEntry[]>([]);
+  const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
   const [setup, setSetup] = useState<Setup>({ subcategories: [], essentials: {} });
   const [loadError, setLoadError] = useState("");
 
@@ -30,10 +31,11 @@ export function Spending() {
     try {
       // The previous month too, so "recently used" and "same as last time" work on the 1st.
       const [list, s] = await Promise.all([
-        api<{ entries: SpendingEntry[] }>(`/me/spending/entries?from=${month.previousStart}&to=${month.endDate}`),
+        api<{ entries: SpendingEntry[]; checkIns: CheckIn[] }>(`/me/spending/entries?from=${month.previousStart}&to=${month.endDate}`),
         api<Setup>("/me/spending/setup"),
       ]);
       setEntries(list.entries);
+      setCheckIns(list.checkIns);
       setSetup(s);
     } catch (err) {
       setLoadError(errorText(err));
@@ -64,6 +66,11 @@ export function Spending() {
       {loadError && <p className="error">{loadError}</p>}
       <div className="grid">
         <SpendingForm recent={entries} subcategories={setup.subcategories} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
+        <section className="card">
+          <h2>Nothing to log?</h2>
+          <p className="muted">Check in on days you spent nothing in the categories your challenges count. Essentials are fine.</p>
+          <CheckInButton today={today} checkIns={checkIns} onChange={setCheckIns} />
+        </section>
       </div>
 
       <section className="card">
@@ -220,5 +227,57 @@ export function SpendingForm({
         <button type="submit" disabled={!parsed.ok || !categoryId}>Log spending</button>
       </form>
     </section>
+  );
+}
+
+/** One tap marks today as a day with no counted spending (one check-in covers every challenge). */
+export function CheckInButton({
+  today,
+  checkIns,
+  onChange,
+}: {
+  today: string;
+  checkIns: readonly CheckIn[];
+  onChange: (next: CheckIn[]) => void;
+}) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const done = checkIns.some((c) => c.date === today);
+
+  async function run(fn: () => Promise<CheckIn[]>) {
+    setBusy(true);
+    setError("");
+    try {
+      onChange(await fn());
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const checkIn = () =>
+    run(async () => {
+      const c = await api<CheckIn>("/me/check-ins", { body: { date: today } });
+      return [...checkIns.filter((x) => x.date !== c.date), c];
+    });
+  const undo = () =>
+    run(async () => {
+      await api(`/me/check-ins/${today}`, { method: "DELETE" });
+      return checkIns.filter((x) => x.date !== today);
+    });
+
+  return (
+    <div className="stack">
+      {done ? (
+        <p className="success" role="status">
+          Checked in for today.{" "}
+          <button type="button" className="link" onClick={undo} disabled={busy}>Undo</button>
+        </p>
+      ) : (
+        <button type="button" onClick={checkIn} disabled={busy}>No counted spending today</button>
+      )}
+      {error && <p className="error">{error}</p>}
+    </div>
   );
 }

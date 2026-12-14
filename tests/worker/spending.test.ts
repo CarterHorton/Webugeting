@@ -18,19 +18,20 @@ describe("spending ledger", () => {
     raw = m.raw;
     s = new SpendingService(m.store);
   });
+  const entriesIn = async (range: { startDate: string; endDate: string }) => (await s.ledger(range)).entries;
 
   it("logs, lists by date range and deletes entries", async () => {
     await s.addEntry({ amountCents: 450, date: "2026-12-14", categoryId: "coffee", note: "latte" }, "e-coffee-0001", now);
     await s.addEntry({ amountCents: 120_000, date: "2026-12-13", categoryId: "housing" }, "e-rent-00001", now);
-    const listed = await s.listEntries(december);
+    const listed = await entriesIn(december);
     expect(listed.map((e) => [e.id, e.amountCents, e.categoryId])).toEqual([
       ["e-coffee-0001", 450, "coffee"],
       ["e-rent-00001", 120_000, "housing"],
     ]);
-    expect(await s.listEntries({ startDate: "2026-11-01", endDate: "2026-12-01" })).toEqual([]);
+    expect(await entriesIn({ startDate: "2026-11-01", endDate: "2026-12-01" })).toEqual([]);
 
     await s.deleteEntry("2026-12-14", "e-coffee-0001", now);
-    expect((await s.listEntries(december)).map((e) => e.id)).toEqual(["e-rent-00001"]);
+    expect((await entriesIn(december)).map((e) => e.id)).toEqual(["e-rent-00001"]);
     await expectAppError(s.deleteEntry("2026-12-14", "e-coffee-0001", now), 404);
   });
 
@@ -58,5 +59,20 @@ describe("spending ledger", () => {
     await s.setEssentials({ healthcare: false });
     expect((await s.setup()).essentials).toEqual({ healthcare: false });
     await expectAppError(s.setEssentials({ boba: true }), 400);
+  });
+
+  it("takes one check-in per day, under the same date rules and lock", async () => {
+    await s.checkIn("2026-12-14", now);
+    await s.checkIn("2026-12-14", now + 1000);
+    await s.checkIn("2026-12-13", now);
+    expect((await s.ledger(december)).checkIns.map((c) => c.date)).toEqual(["2026-12-13", "2026-12-14"]);
+
+    await expectAppError(s.checkIn("2026-12-12", now), 400); // published week
+    await expectAppError(s.checkIn("2026-12-16", now), 400); // too far ahead
+    await expectAppError(s.checkIn("nope", now), 400);
+
+    await s.removeCheckIn("2026-12-14", now);
+    expect((await s.ledger(december)).checkIns.map((c) => c.date)).toEqual(["2026-12-13"]);
+    await expectAppError(s.removeCheckIn("2026-12-13", Date.parse("2026-12-20T09:00:00Z")), 400);
   });
 });
