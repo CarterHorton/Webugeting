@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import type { CheckIn, SpendingEntry } from "../../../shared/spending";
+import type { PrivateEntry } from "../../../shared/types";
 import {
   spendingCategoryLabel,
   type EssentialOverride,
@@ -10,8 +11,9 @@ import {
 import { isEntryDateLocked } from "../../../shared/time";
 import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
-import { categoriesByRecentUse, monthRange } from "../lib/budget";
-import { localToday } from "../lib/stats";
+import { CategoryBars } from "../components/CategoryBars";
+import { categoriesByRecentUse, monthlyOverview, monthRange, type MonthlyOverview as Overview } from "../lib/budget";
+import { localToday, percentOf } from "../lib/stats";
 
 interface Setup {
   subcategories: PersonalSubcategory[];
@@ -24,16 +26,19 @@ export function Spending() {
   const month = monthRange(today);
   const [entries, setEntries] = useState<SpendingEntry[]>([]);
   const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
+  const [earnings, setEarnings] = useState<PrivateEntry[]>([]);
   const [setup, setSetup] = useState<Setup>({ subcategories: [], essentials: {} });
   const [loadError, setLoadError] = useState("");
 
   const load = useCallback(async () => {
     try {
       // The previous month too, so "recently used" and "same as last time" work on the 1st.
-      const [list, s] = await Promise.all([
+      const [list, s, e] = await Promise.all([
         api<{ entries: SpendingEntry[]; checkIns: CheckIn[] }>(`/me/spending/entries?from=${month.previousStart}&to=${month.endDate}`),
         api<Setup>("/me/spending/setup"),
+        api<PrivateEntry[]>("/me/entries"),
       ]);
+      setEarnings(e);
       setEntries(list.entries);
       setCheckIns(list.checkIns);
       setSetup(s);
@@ -47,6 +52,8 @@ export function Spending() {
   }, [load]);
 
   const thisMonth = entries.filter((e) => e.date >= month.startDate && e.date < month.endDate);
+  const hustleCosts = earnings.filter((e) => (e.expenseCents ?? 0) > 0 && e.date >= month.startDate && e.date < month.endDate);
+  const overview = monthlyOverview({ spending: entries, earnings, essentials: setup.essentials, month });
 
   async function remove(e: SpendingEntry) {
     if (!confirm("Delete this entry?")) return;
@@ -73,9 +80,11 @@ export function Spending() {
         </section>
       </div>
 
+      <MonthlyOverview overview={overview} />
+
       <section className="card">
-        <h2>This month</h2>
-        {thisMonth.length === 0 ? (
+        <h2>This month's spending</h2>
+        {thisMonth.length === 0 && hustleCosts.length === 0 ? (
           <p className="muted">No spending logged this month.</p>
         ) : (
           <table className="entries">
@@ -107,11 +116,46 @@ export function Spending() {
                   </td>
                 </tr>
               ))}
+              {hustleCosts.map((e) => (
+                <tr key={`hustle-${e.id}`}>
+                  <td>{e.date}</td>
+                  <td>Hustle</td>
+                  <td className="muted small">From your earnings log</td>
+                  <td className="num">{formatCents(e.expenseCents ?? 0)}</td>
+                  <td />
+                </tr>
+              ))}
             </tbody>
           </table>
         )}
       </section>
     </>
+  );
+}
+
+/** Spent vs. income, the essential split and category bars for one month. */
+export function MonthlyOverview({ overview }: { overview: Overview }) {
+  const o = overview;
+  return (
+    <section className="card">
+      <h2>This month</h2>
+      <div className="stats-row">
+        <div className="stat">
+          <span className="stat-value">{formatCents(o.spentCents)}</span>
+          <span className="stat-label">Spent</span>
+        </div>
+        <div className="stat">
+          <span className="stat-value">{formatCents(o.incomeCents)}</span>
+          <span className="stat-label">Income</span>
+        </div>
+      </div>
+      <p className="muted">
+        Essentials {formatCents(o.essentialCents)} ({percentOf(o.essentialCents, o.spentCents)}%) · Non-essentials{" "}
+        {formatCents(o.nonEssentialCents)} ({percentOf(o.nonEssentialCents, o.spentCents)}%)
+        {o.hustleCents > 0 && <> · Hustle {formatCents(o.hustleCents)} ({percentOf(o.hustleCents, o.spentCents)}%)</>}
+      </p>
+      <CategoryBars data={o.categories} labelFor={spendingCategoryLabel} emptyText="No spending logged this month." />
+    </section>
   );
 }
 

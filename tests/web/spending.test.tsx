@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpendingEntry } from "../../shared/spending";
-import { CheckInButton, SpendingForm } from "../../web/src/pages/Spending";
+import { CheckInButton, MonthlyOverview, SpendingForm } from "../../web/src/pages/Spending";
+import { monthlyOverview } from "../../web/src/lib/budget";
 
 afterEach(() => {
   cleanup();
@@ -80,5 +81,38 @@ describe("CheckInButton", () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith([]));
     const [url] = fetchMock.mock.calls[0] as unknown as [string];
     expect(url).toBe("/api/me/check-ins/2026-12-14");
+  });
+});
+
+describe("monthly overview (computed in the browser)", () => {
+  const month = { startDate: "2026-12-01", endDate: "2027-01-01" };
+  const spending = [
+    entry({ id: "rent", categoryId: "housing", amountCents: 100_000, date: "2026-12-01" }),
+    entry({ id: "gym", categoryId: "healthcare", amountCents: 3_000, date: "2026-12-03" }),
+    entry({ id: "latte", categoryId: "coffee", amountCents: 500, date: "2026-12-02" }),
+    entry({ id: "nov", categoryId: "coffee", amountCents: 9_999, date: "2026-11-30" }),
+  ];
+  const earnings = [
+    { id: "h1", amountCents: 20_000, expenseCents: 1_500, categoryId: "delivery", date: "2026-12-05", note: "", shareNote: false, groupIds: [], createdAt: 0 },
+    { id: "h0", amountCents: 7_000, categoryId: "delivery", date: "2026-11-05", note: "", shareNote: false, groupIds: [], createdAt: 0 },
+  ];
+
+  it("totals the month, splits essentials (with the private override) and shows hustle costs as Hustle", () => {
+    const o = monthlyOverview({ spending, earnings, essentials: { healthcare: false }, month });
+    expect(o).toMatchObject({ spentCents: 105_000, incomeCents: 20_000, essentialCents: 100_000, nonEssentialCents: 3_500, hustleCents: 1_500 });
+    expect(o.categories).toEqual([
+      { categoryId: "housing", totalCents: 100_000 },
+      { categoryId: "healthcare", totalCents: 3_000 },
+      { categoryId: "hustle", totalCents: 1_500 },
+      { categoryId: "coffee", totalCents: 500 },
+    ]);
+  });
+
+  it("renders spent vs income and labeled category bars", () => {
+    render(<MonthlyOverview overview={monthlyOverview({ spending, earnings, essentials: {}, month })} />);
+    expect(screen.getByText("$1,050.00")).toBeTruthy();
+    expect(screen.getByText("$200.00")).toBeTruthy();
+    expect(screen.getByText("Hustle")).toBeTruthy();
+    expect(screen.getByText("Housing")).toBeTruthy();
   });
 });
