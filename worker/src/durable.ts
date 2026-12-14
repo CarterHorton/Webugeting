@@ -4,7 +4,7 @@ import type { Role } from "../../shared/roles";
 import type { AuditEntry } from "../../shared/types";
 import { DurableObject } from "cloudflare:workers";
 import type { PrivacySettings } from "../../shared/privacy";
-import { toIsoDate } from "../../shared/time";
+import { toIsoDate, type DateWindow } from "../../shared/time";
 import type { GroupInvite, PrivateEntry } from "../../shared/types";
 import { deriveAesKey, emailIndexKey, importMasterKey } from "./crypto/keys";
 import { blindIndex } from "./crypto/tokens";
@@ -143,6 +143,16 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async receiveGroupInvite(i: GroupInvite) { return capture(async () => (await this.social()).receiveGroupInvite(i)); }
   async getGroupInvite(groupId: string) { return capture(async () => (await this.social()).getGroupInvite(groupId)); }
   async removeGroupInvite(groupId: string) { return capture(async () => (await this.social()).removeGroupInvite(groupId)); }
+
+  // ----- personal budgeting (see services/spending-service.ts) -----
+  private async spending() { return (await this.service()).spending; }
+  async addSpending(raw: unknown, id: string, now: number) { return capture(async () => (await this.spending()).addEntry(raw, id, now)); }
+  async listSpending(range: DateWindow) { return capture(async () => (await this.spending()).listEntries(range)); }
+  async deleteSpending(date: string, id: string, now: number) { return capture(async () => (await this.spending()).deleteEntry(date, id, now)); }
+  async spendingSetup() { return capture(async () => (await this.spending()).setup()); }
+  async addSpendingSubcategory(raw: { label?: unknown; parentId?: unknown }) { return capture(async () => (await this.spending()).addSubcategory(raw)); }
+  async removeSpendingSubcategory(id: string) { return capture(async () => (await this.spending()).removeSubcategory(id)); }
+  async setSpendingEssentials(raw: unknown) { return capture(async () => (await this.spending()).setEssentials(raw)); }
 
   // ----- direct-message inbox -----
   async listConversations() { return capture(async () => (await this.service()).inbox.list()); }

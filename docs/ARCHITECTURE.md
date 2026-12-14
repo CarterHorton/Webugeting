@@ -34,7 +34,7 @@ Shared business rules (money, dates and weeks, rankings, validation, privacy fil
 | Object | Instances | Holds |
 |---|---|---|
 | `RegistryDO` | 1 (`"global"`) | username → userId, email blind index → userId, Google blind index → userId, invite code → groupId, list of groups the cron visits. Single-threaded, so uniqueness checks are atomic. |
-| `UserDO` | one per user | profile, encrypted email, password hash, privacy settings, login lockout state, the user's private copy of every entry, list of their groups, friends / requests / blocks / challenge invites (`SocialService`), DM inbox with unread counts |
+| `UserDO` | one per user | profile, encrypted email, password hash, privacy settings, login lockout state, the user's private copy of every entry, list of their groups, friends / requests / blocks / challenge invites (`SocialService`), DM inbox with unread counts, personal budgeting (`SpendingService`: spending ledger, personal subcategories, essential override) |
 | `GroupDO` | one per challenge | metadata, members, custom categories, entries shared with the group, weekly snapshots and final results, chat messages, live chat WebSockets (Hibernation API) |
 | `GlobalStatsDO` | 1 | per-day, per-category totals (no user ids) and the published top 5 |
 | `DirectChatDO` | one per pair of users (name `dm:<lowId>:<highId>`) | the pair's direct messages and their open WebSockets (receive-only) |

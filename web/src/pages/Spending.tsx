@@ -1,0 +1,224 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { formatCents, parseDollarsToCents } from "../../../shared/money";
+import type { SpendingEntry } from "../../../shared/spending";
+import {
+  spendingCategoryLabel,
+  type EssentialOverride,
+  type PersonalSubcategory,
+  type SpendingCategoryId,
+} from "../../../shared/spending-categories";
+import { isEntryDateLocked } from "../../../shared/time";
+import { NOTE_MAX } from "../../../shared/validation";
+import { api, errorText } from "../api";
+import { categoriesByRecentUse, monthRange } from "../lib/budget";
+import { localToday } from "../lib/stats";
+
+interface Setup {
+  subcategories: PersonalSubcategory[];
+  essentials: EssentialOverride;
+}
+
+/** Personal budgeting: log spending fast and see the month (docs/BUDGET_CHALLENGE.md §10). */
+export function Spending() {
+  const today = localToday();
+  const month = monthRange(today);
+  const [entries, setEntries] = useState<SpendingEntry[]>([]);
+  const [setup, setSetup] = useState<Setup>({ subcategories: [], essentials: {} });
+  const [loadError, setLoadError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      // The previous month too, so "recently used" and "same as last time" work on the 1st.
+      const [list, s] = await Promise.all([
+        api<{ entries: SpendingEntry[] }>(`/me/spending/entries?from=${month.previousStart}&to=${month.endDate}`),
+        api<Setup>("/me/spending/setup"),
+      ]);
+      setEntries(list.entries);
+      setSetup(s);
+    } catch (err) {
+      setLoadError(errorText(err));
+    }
+  }, [month.previousStart, month.endDate]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const thisMonth = entries.filter((e) => e.date >= month.startDate && e.date < month.endDate);
+
+  async function remove(e: SpendingEntry) {
+    if (!confirm("Delete this entry?")) return;
+    try {
+      await api(`/me/spending/entries/${e.date}/${e.id}`, { method: "DELETE" });
+      setEntries((prev) => prev.filter((x) => x.id !== e.id));
+    } catch (err) {
+      alert(errorText(err));
+    }
+  }
+
+  const subLabel = (id?: string) => setup.subcategories.find((s) => s.id === id)?.label;
+
+  return (
+    <>
+      <h1>Spending</h1>
+      {loadError && <p className="error">{loadError}</p>}
+      <div className="grid">
+        <SpendingForm recent={entries} subcategories={setup.subcategories} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
+      </div>
+
+      <section className="card">
+        <h2>This month</h2>
+        {thisMonth.length === 0 ? (
+          <p className="muted">No spending logged this month.</p>
+        ) : (
+          <table className="entries">
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Category</th>
+                <th scope="col">Note</th>
+                <th scope="col" className="num">Amount</th>
+                <th scope="col"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {thisMonth.map((e) => (
+                <tr key={e.id}>
+                  <td>{e.date}</td>
+                  <td>
+                    {spendingCategoryLabel(e.categoryId)}
+                    {subLabel(e.subcategoryId) && <span className="muted small"> · {subLabel(e.subcategoryId)}</span>}
+                  </td>
+                  <td>{e.note}</td>
+                  <td className="num">{formatCents(e.amountCents)}</td>
+                  <td>
+                    {isEntryDateLocked(e.date, Date.now()) ? (
+                      <span className="muted small" title="This week is published">locked</span>
+                    ) : (
+                      <button className="link danger" onClick={() => remove(e)}>Delete</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}
+
+/**
+ * Fast logging: a large amount field, recently used categories first, and
+ * "same as last time" for the chosen category.
+ */
+export function SpendingForm({
+  recent,
+  subcategories,
+  onSaved,
+}: {
+  recent: readonly SpendingEntry[];
+  subcategories: readonly PersonalSubcategory[];
+  onSaved: (e: SpendingEntry) => void;
+}) {
+  const today = localToday();
+  const [amount, setAmount] = useState("");
+  const [categoryId, setCategoryId] = useState<SpendingCategoryId | null>(null);
+  const [subcategoryId, setSubcategoryId] = useState("");
+  const [date, setDate] = useState(today);
+  const [note, setNote] = useState("");
+  const [shared, setShared] = useState(false);
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  const parsed = parseDollarsToCents(amount);
+  const order = categoriesByRecentUse(recent);
+  const last = categoryId ? recent.find((e) => e.categoryId === categoryId && !e.recurringRuleId) : undefined;
+  const subs = subcategories.filter((s) => s.parentId === categoryId);
+
+  function pick(id: SpendingCategoryId) {
+    setCategoryId(id);
+    setSubcategoryId("");
+  }
+
+  function sameAsLast() {
+    if (!last) return;
+    setAmount((last.amountCents / 100).toFixed(2));
+    setSubcategoryId(last.subcategoryId ?? "");
+    setNote(last.note);
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!parsed.ok || !categoryId) return;
+    setMessage(null);
+    try {
+      const saved = await api<SpendingEntry>("/me/spending/entries", {
+        body: { amountCents: parsed.value, categoryId, subcategoryId: subcategoryId || undefined, date, note, shared },
+      });
+      onSaved(saved);
+      setAmount("");
+      setNote("");
+      setMessage({ kind: "ok", text: `Logged ${formatCents(saved.amountCents)} on ${spendingCategoryLabel(saved.categoryId)}.` });
+    } catch (err) {
+      setMessage({ kind: "error", text: errorText(err) });
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Log spending</h2>
+      <form onSubmit={submit} className="stack">
+        <label>
+          Amount
+          <span className="amount">
+            <span aria-hidden="true">$</span>
+            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" autoFocus aria-label="Amount" />
+          </span>
+          {amount && !parsed.ok && <span className="hint error">{parsed.error}</span>}
+        </label>
+        <fieldset className="chip-group" role="group" aria-label="Category">
+          <legend>Category</legend>
+          <div className="chips">
+            {order.map((id) => (
+              <button type="button" key={id} className={categoryId === id ? "chip on" : "chip"} aria-pressed={categoryId === id} onClick={() => pick(id)}>
+                {spendingCategoryLabel(id)}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        {last && (
+          <button type="button" className="link" onClick={sameAsLast}>
+            Same as last time ({formatCents(last.amountCents)})
+          </button>
+        )}
+        {subs.length > 0 && (
+          <label>
+            Subcategory <span className="muted small">(private)</span>
+            <select value={subcategoryId} onChange={(e) => setSubcategoryId(e.target.value)}>
+              <option value="">None</option>
+              {subs.map((s) => (
+                <option key={s.id} value={s.id}>{s.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="row">
+          <label>
+            Date
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          </label>
+          <label className="grow">
+            Note <span className="muted small">(optional)</span>
+            <input value={note} maxLength={NOTE_MAX} onChange={(e) => setNote(e.target.value)} />
+          </label>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
+          Share this <span className="muted small">(show the details in your budget challenges' feeds)</span>
+        </label>
+        {message && <p className={message.kind === "ok" ? "success" : "error"} role="status">{message.text}</p>}
+        <button type="submit" disabled={!parsed.ok || !categoryId}>Log spending</button>
+      </form>
+    </section>
+  );
+}
