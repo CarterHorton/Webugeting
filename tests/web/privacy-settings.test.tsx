@@ -67,4 +67,17 @@ describe("privacy settings", () => {
     fireEvent.click(box("Bio: public profile"));
     expect(box("Bio: friends").disabled).toBe(false);
   });
+
+  it("lists the budget items, and says what members of a budget challenge always see", async () => {
+    renderSettings();
+    await screen.findByRole("heading", { name: "Settings" });
+    const budget = screen.getByRole("table", { name: "Budget" });
+    expect(budget).toBeTruthy();
+    expect(box("Spending totals per category: group members").checked).toBe(true);
+    expect(box("Spending totals per category: friends").checked).toBe(false);
+    for (const item of ["Budget challenge standings", "No-spend streak", "Savings rate"]) {
+      expect(box(`${item}: group members`).checked).toBe(false);
+    }
+    expect(screen.getByText(/always see your budget, % used and \$ spent/i)).toBeTruthy();
+  });
 });

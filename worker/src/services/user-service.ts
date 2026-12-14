@@ -11,6 +11,7 @@ import {
   validateMotivationStep,
   validatePrivacyStep,
   validateSkillsStep,
+  withProfileItems,
   type HustleProfile,
   type OnboardingStep,
 } from "../../../shared/onboarding";
@@ -187,7 +188,7 @@ export class UserService {
       r.appearance = ok(validateAppearance(body));
     } else if (step === "privacy") {
       const v = ok(validatePrivacyStep(body));
-      r.privacy = v.privacy;
+      r.privacy = withProfileItems(sanitizePrivacy(r.privacy), v.privacy);
       r.emailOptIn = v.emailOptIn;
     }
     const state = r.onboarding ?? { completed: [], skipped: [], completedAt: null };

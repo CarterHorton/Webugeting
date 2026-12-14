@@ -87,6 +87,16 @@ describe("onboarding on the account", () => {
     expect((await u.getPublicProfile()).skills).toEqual(["Writing", "Calligraphy"]);
   });
 
+  it("a privacy preset leaves the budget items as they were", async () => {
+    const { u } = await newUser();
+    await u.updateProfile({ privacy: { showSavingsRate: { friends: true }, showSpendingTotals: { members: false } } });
+    await u.saveOnboardingStep("privacy", { preset: "open-book" });
+    const me = await u.getMe();
+    expect(me.privacy.showBio).toEqual(EVERYONE);
+    expect(me.privacy.showSavingsRate).toEqual({ members: false, friends: true, public: false });
+    expect(me.privacy.showSpendingTotals).toEqual(NOBODY);
+  });
+
   it("stores answers encrypted, like everything else", async () => {
     const { u, raw } = await newUser();
     await u.saveOnboardingStep("skills", { skills: [], customSkills: ["Underwater basket weaving"] });

@@ -67,4 +67,14 @@ describe("privacy audiences", () => {
     expect(toPublicProfile(full, s, friend).recentNotes?.[0]?.amountCents).toBe(12345);
     expect(toPublicProfile(full, s, stranger).recentNotes).toEqual([{ date: "2026-12-08", categoryId: "reselling", note: "sold a dresser" }]);
   });
+
+  it("budget items are private by default, except spending category totals for your budget challenges", () => {
+    expect(DEFAULT_PRIVACY.showBudgetStandings).toEqual(NOBODY);
+    expect(DEFAULT_PRIVACY.showNoSpendStreak).toEqual(NOBODY);
+    expect(DEFAULT_PRIVACY.showSavingsRate).toEqual(NOBODY);
+    expect(DEFAULT_PRIVACY.showSpendingTotals).toEqual({ members: true, friends: false, public: false });
+    // Settings saved before the budget items existed get the same defaults.
+    expect(sanitizePrivacy({ showBio: true }).showSpendingTotals).toEqual({ members: true, friends: false, public: false });
+    expect(sanitizePrivacy({ showSpendingTotals: { members: false } }).showSpendingTotals).toEqual(NOBODY);
+  });
 });

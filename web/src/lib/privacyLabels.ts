@@ -9,6 +9,10 @@ export const PRIVACY_LABELS: Record<PrivacyItem, string> = {
   showGroups: "Which challenges I'm in",
   showRecentNotes: "My recent \"how I made it\" notes (only notes I chose to share)",
   showSkills: "My skills",
+  showBudgetStandings: "Budget challenge standings",
+  showSpendingTotals: "Spending totals per category",
+  showNoSpendStreak: "No-spend streak",
+  showSavingsRate: "Savings rate",
 };
 
 export const AUDIENCE_LABELS: Record<Audience, string> = {

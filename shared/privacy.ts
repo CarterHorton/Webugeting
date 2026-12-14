@@ -30,12 +30,39 @@ export const PROFILE_ITEMS = [
   "showSkills",
 ] as const;
 
-export type PrivacyItem = (typeof PROFILE_ITEMS)[number];
+/**
+ * Budget items (docs/BUDGET_CHALLENGE.md §9). Never part of this: what members of a budget
+ * challenge always see there (your budget, % used and $ spent), which no setting hides.
+ */
+export const BUDGET_ITEMS = [
+  /** Rank and % left in each budget challenge, from its latest published board. */
+  "showBudgetStandings",
+  /**
+   * Spending per category. `members`: the per-category split of your counting spending inside
+   * each budget challenge you're in (otherwise the group gets only the total). `friends` /
+   * `public`: this month's non-essential totals on your profile.
+   */
+  "showSpendingTotals",
+  "showNoSpendStreak",
+  /** This month's savings rate (a percentage; never the income or amounts behind it). */
+  "showSavingsRate",
+] as const;
+
+export type ProfileItem = (typeof PROFILE_ITEMS)[number];
+export type BudgetItem = (typeof BUDGET_ITEMS)[number];
+export type PrivacyItem = ProfileItem | BudgetItem;
 export type PrivacySettings = Record<PrivacyItem, Audiences>;
 
-export const PRIVACY_ITEMS: readonly PrivacyItem[] = PROFILE_ITEMS;
+export const PRIVACY_ITEMS: readonly PrivacyItem[] = [...PROFILE_ITEMS, ...BUDGET_ITEMS];
 
-export const DEFAULT_PRIVACY: PrivacySettings = Object.fromEntries(PRIVACY_ITEMS.map((k) => [k, NOBODY])) as PrivacySettings;
+/**
+ * Nobody sees anything, except that budget challenges see your counting spending per category
+ * (§9 "visible to the group by default"); you can turn that off.
+ */
+export const DEFAULT_PRIVACY: PrivacySettings = {
+  ...(Object.fromEntries(PRIVACY_ITEMS.map((k) => [k, NOBODY])) as PrivacySettings),
+  showSpendingTotals: { members: true, friends: false, public: false },
+};
 
 /**
  * Untrusted or stored settings to the current shape. Settings saved before audiences existed
