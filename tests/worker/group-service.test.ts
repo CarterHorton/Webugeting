@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import type { NewBudgetRules } from "../../shared/budget-group";
 import { GroupService, groupStatus } from "../../worker/src/services/group-service";
 import { AppError } from "../../worker/src/errors";
 import { makeStore } from "./helpers";
@@ -21,6 +22,7 @@ describe("GroupService", () => {
     g = new GroupService((await makeStore()).store);
     await g.create({
       id: "g1",
+      type: "hustle",
       name: "Winter Hustle",
       description: "",
       startDate: "2026-12-01",
@@ -46,6 +48,30 @@ describe("GroupService", () => {
     expect(groupStatus(meta, at("2026-11-30T23:00:00Z"))).toBe("upcoming");
     expect(groupStatus(meta, at("2026-12-21T23:59:00Z"))).toBe("active");
     expect(groupStatus(meta, at("2026-12-22T00:00:00Z"))).toBe("archived");
+  });
+
+  describe("challenge type", () => {
+    it("keeps the type chosen at creation", async () => {
+      const bg = new GroupService((await makeStore()).store);
+      const base = { id: "g9", name: "No-Takeout Month", description: "", startDate: "2026-12-01", endDate: "2026-12-29", inviteCode: "invite-9", owner: alice, now: created };
+      const budget = { rules: { whatCounts: "non-essentials", categoryIds: [], mode: "shared", period: "month", amountCents: 30_000 }, ownerBudgetCents: 30_000 } satisfies NewBudgetRules;
+      expect((await bg.create({ ...base, type: "budget", budget })).type).toBe("budget");
+      expect((await bg.detail(alice.userId, created)).type).toBe("budget");
+      expect((await bg.invitePreview("invite-9", created)).type).toBe("budget");
+      expect((await g.summary(created)).type).toBe("hustle");
+    });
+
+    it("reads groups stored before types existed as hustle challenges", async () => {
+      const { store } = await makeStore();
+      await store.put("meta", {
+        id: "old", name: "Fall Hustle", description: "", ownerId: alice.userId, startDate: "2026-09-01", endDate: "2026-12-29",
+        createdAt: 0, inviteCode: "invite-old", archivedAt: null, lastPublishedWeek: null,
+      });
+      await store.put("members", [{ ...alice, role: "owner", joinedAt: 0 }]);
+      const old = new GroupService(store);
+      expect((await old.summary(created)).type).toBe("hustle");
+      expect((await old.detail(alice.userId, created)).type).toBe("hustle");
+    });
   });
 
   it("joins only with the current invite code, idempotently", async () => {
@@ -86,7 +112,7 @@ describe("GroupService", () => {
   it("accepts start-day entries from users whose local date is ahead of UTC", async () => {
     const g2 = new GroupService((await makeStore()).store);
     await g2.create({
-      id: "g2", name: "Tokyo Start", description: "", startDate: "2026-12-02", endDate: "2026-12-23",
+      id: "g2", type: "hustle", name: "Tokyo Start", description: "", startDate: "2026-12-02", endDate: "2026-12-23",
       inviteCode: "invite-code-2", owner: alice, now: created,
     });
     // 20:00 UTC on Dec 1 is already Dec 2 in Tokyo.
@@ -128,7 +154,7 @@ describe("GroupService", () => {
     it("deletes the whole group when the last member goes", async () => {
       const { raw, store } = await makeStore();
       const solo = new GroupService(store);
-      await solo.create({ id: "g2", name: "Solo", description: "", startDate: "2026-12-01", endDate: "2026-12-22", inviteCode: "invite-code-2", owner: alice, now: created });
+      await solo.create({ id: "g2", type: "hustle", name: "Solo", description: "", startDate: "2026-12-01", endDate: "2026-12-22", inviteCode: "invite-code-2", owner: alice, now: created });
       await solo.addEntry(alice, entry("x1", "2026-12-01", 100), created);
       expect(await solo.purgeUser(alice.userId)).toEqual({ empty: true, inviteCode: "invite-code-2" });
       expect(raw.data.size).toBe(0);
@@ -161,7 +187,7 @@ describe("GroupService", () => {
     async function profitGroup() {
       const pg = new GroupService((await makeStore()).store);
       await pg.create({
-        id: "gp", name: "Profit Push", description: "", startDate: "2026-12-01", endDate: "2026-12-22",
+        id: "gp", type: "hustle", name: "Profit Push", description: "", startDate: "2026-12-01", endDate: "2026-12-22",
         inviteCode: "invite-code-p", owner: alice, now: created, trackExpenses: true,
       });
       await pg.join(bob, "invite-code-p", created);

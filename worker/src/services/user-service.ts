@@ -1,3 +1,4 @@
+import type { ChallengeType } from "../../../shared/challenge";
 import { validateDisplayName } from "../../../shared/impersonation";
 import { DEFAULT_APPEARANCE, validateAppearance, type Appearance } from "../../../shared/appearance";
 import {
@@ -10,13 +11,18 @@ import {
   validateMotivationStep,
   validatePrivacyStep,
   validateSkillsStep,
+  withProfileItems,
   type HustleProfile,
   type OnboardingStep,
 } from "../../../shared/onboarding";
 import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
-import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
-import { isEntryDateLocked } from "../../../shared/time";
+import { DEFAULT_PRIVACY, sanitizePrivacy, STRANGER, toPublicProfile, type BudgetStanding, type FullProfile, type PrivacySettings, type PublicProfile, type Viewer } from "../../../shared/privacy";
+import { monthlyOverview, monthRange } from "../../../shared/overview";
+import { noSpendStreak } from "../../../shared/spending";
+import { NON_ESSENTIAL_IDS } from "../../../shared/spending-categories";
+import { hustleEntries } from "../../../shared/income";
+import { addDays, isEntryDateLocked, toIsoDate } from "../../../shared/time";
 import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
@@ -25,6 +31,7 @@ import { isClientLocked, recordAttempt, type LoginBook } from "./lockout";
 import { PasswordResetService } from "./password-reset";
 import { InboxService } from "./direct-chat-service";
 import { SocialService } from "./social-service";
+import { SpendingService } from "./spending-service";
 
 export interface UserRecord {
   userId: string;
@@ -75,9 +82,17 @@ export type PasswordResetRequest =
   | { kind: "google-only"; email: string; username: string }
   | { kind: "throttled" };
 
+/** Someone looking at a profile: who they are and the challenges they are in (read from their own object). */
+export interface ProfileViewer {
+  userId: string;
+  groupIds: readonly string[];
+}
+
 export interface GroupRef {
   id: string;
   name: string;
+  /** Missing on groups joined before types existed, which are all hustle challenges. */
+  type?: ChallengeType;
 }
 
 /** One instance per user. Holds the user's private, encrypted copy of everything they log. */
@@ -86,11 +101,14 @@ export class UserService {
   readonly social: SocialService;
   /** Direct-message inbox (the messages themselves live in DirectChatDO). */
   readonly inbox: InboxService;
+  /** Spending ledger, check-ins, personal subcategories and recurring rules (personal budgeting). */
+  readonly spending: SpendingService;
   private readonly resets: PasswordResetService;
 
   constructor(private readonly store: EncryptedStore) {
     this.social = new SocialService(store, () => this.isActive());
     this.inbox = new InboxService(store, () => this.isActive());
+    this.spending = new SpendingService(store, () => this.isActive());
     this.resets = new PasswordResetService(store);
   }
 
@@ -173,7 +191,7 @@ export class UserService {
       r.appearance = ok(validateAppearance(body));
     } else if (step === "privacy") {
       const v = ok(validatePrivacyStep(body));
-      r.privacy = v.privacy;
+      r.privacy = withProfileItems(sanitizePrivacy(r.privacy), v.privacy);
       r.emailOptIn = v.emailOptIn;
     }
     const state = r.onboarding ?? { completed: [], skipped: [], completedAt: null };
@@ -463,11 +481,31 @@ export class UserService {
 
   // ----- public profile -----
 
-  async getPublicProfile(): Promise<PublicProfile> {
+  /** How `viewer` relates to this user. Only this user's own object decides friends and blocks. The owner sees the public view. */
+  private async viewerRelation(viewer: ProfileViewer | undefined, r: UserRecord): Promise<Viewer> {
+    if (!viewer || viewer.userId === r.userId) return STRANGER;
+    const theirs = new Set(viewer.groupIds);
+    return {
+      blocked: await this.social.isBlocking(viewer.userId),
+      friend: await this.social.isFriend(viewer.userId),
+      member: (await this.listGroups()).some((g) => theirs.has(g.id)),
+    };
+  }
+
+  /**
+   * The profile as `viewer` may see it (signed out when missing). `standings` are the user's
+   * rows on their budget challenges' latest boards, which the Worker reads from the groups.
+   * Budget items cover the UTC month and day of `now`.
+   */
+  async getPublicProfile(viewer?: ProfileViewer, now: number = Date.now(), standings: BudgetStanding[] = []): Promise<PublicProfile> {
     const r = await this.record();
-    const entries = await this.listEntries();
+    const settings = sanitizePrivacy(r.privacy);
+    const relation = await this.viewerRelation(viewer, r);
+    const allEntries = await this.listEntries();
+    // Private "Job / other income" never appears on a profile.
+    const entries = hustleEntries(allEntries);
     const hustle = await this.hustleProfile();
-    const full = {
+    const full: FullProfile = {
       username: r.username,
       displayName: r.displayName,
       bio: r.bio,
@@ -480,10 +518,32 @@ export class UserService {
         .slice(0, 10)
         .map((e) => ({ date: e.date, categoryId: e.categoryId, note: e.note, amountCents: e.amountCents })),
       skills: [...hustle.skills.map(skillLabel), ...hustle.customSkills],
+      standings,
+      ...(await this.budgetProfileItems(allEntries, now)),
     };
-    return toPublicProfile(full, sanitizePrivacy(r.privacy));
+    return toPublicProfile(full, settings, relation);
+  }
+
+  /**
+   * This month's spending totals (non-essential base categories only), the no-spend streak and
+   * the savings rate. Only toPublicProfile decides who sees them.
+   */
+  private async budgetProfileItems(earnings: readonly PrivateEntry[], now: number): Promise<Pick<FullProfile, "spendingTotals" | "noSpendStreak" | "savingsRate">> {
+    const today = toIsoDate(now);
+    const month = monthRange(today);
+    const ledger = await this.spending.ledger({ startDate: addDays(today, -STREAK_LOOKBACK_DAYS), endDate: addDays(today, 1) });
+    const inMonth = ledger.entries.filter((e) => e.date >= month.startDate && e.date < month.endDate);
+    const nonEssential = new Set<string>(NON_ESSENTIAL_IDS);
+    return {
+      spendingTotals: topCategories(sumByCategory(inMonth.filter((e) => nonEssential.has(e.categoryId))), 50),
+      noSpendStreak: noSpendStreak(ledger, today),
+      savingsRate: monthlyOverview({ spending: inMonth, earnings, essentials: {}, month }).savingsRate,
+    };
   }
 }
+
+/** How far back a no-spend streak is counted. */
+const STREAK_LOOKBACK_DAYS = 366;
 
 export interface OnboardingState {
   completed: OnboardingStep[];

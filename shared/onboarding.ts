@@ -1,5 +1,5 @@
 import { DEFAULT_CATEGORIES, isDefaultCategory } from "./categories";
-import { DEFAULT_PRIVACY, sanitizePrivacy, type PrivacySettings } from "./privacy";
+import { DEFAULT_PRIVACY, EVERYONE, PROFILE_ITEMS, sanitizePrivacy, type PrivacySettings } from "./privacy";
 
 /**
  * Onboarding: the questions, their validation, privacy presets and hustle suggestions.
@@ -161,10 +161,16 @@ export const PRIVACY_PRESETS = [
 ] as const;
 export type PrivacyPreset = (typeof PRIVACY_PRESETS)[number]["id"];
 
+/** A preset's profile items; budget items keep the defaults here (the Worker keeps the user's own, see `withProfileItems`). */
 export function privacyForPreset(preset: PrivacyPreset): PrivacySettings {
-  if (preset === "show-hustle") return { ...DEFAULT_PRIVACY, showDisplayName: true, showBio: true, showSkills: true, showCategoryBreakdown: true };
-  if (preset === "open-book") return Object.fromEntries(Object.keys(DEFAULT_PRIVACY).map((k) => [k, true])) as unknown as PrivacySettings;
+  if (preset === "show-hustle") return { ...DEFAULT_PRIVACY, showDisplayName: EVERYONE, showBio: EVERYONE, showSkills: EVERYONE, showCategoryBreakdown: EVERYONE };
+  if (preset === "open-book") return { ...DEFAULT_PRIVACY, ...Object.fromEntries(PROFILE_ITEMS.map((k) => [k, EVERYONE])) };
   return { ...DEFAULT_PRIVACY };
+}
+
+/** `current` with the profile items taken from `chosen`: the privacy step only covers those. */
+export function withProfileItems(current: PrivacySettings, chosen: PrivacySettings): PrivacySettings {
+  return { ...current, ...Object.fromEntries(PROFILE_ITEMS.map((k) => [k, chosen[k]])) };
 }
 
 export function validatePrivacyStep(input: unknown): Result<{ privacy: PrivacySettings; emailOptIn: boolean }> {

@@ -1,11 +1,11 @@
-import { PRIVACY_LABELS } from "../lib/privacyLabels";
 import { startTransition, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { DEFAULT_PRIVACY, type PrivacySettings } from "../../../shared/privacy";
+import { BUDGET_ITEMS, DEFAULT_PRIVACY, PROFILE_ITEMS, type PrivacySettings } from "../../../shared/privacy";
 import type { Me } from "../../../shared/types";
 import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
+import { PrivacyAudiences } from "../components/PrivacyAudiences";
 
 
 export function Settings() {
@@ -44,16 +44,17 @@ export function Settings() {
           <input type="checkbox" checked={emailOptIn} onChange={(e) => setEmailOptIn(e.target.checked)} />
           Email me weekly leaderboard results
         </label>
-        <fieldset>
-          <legend>Show on my public profile (<Link to={`/u/${me.username}`}>@{me.username}</Link>)</legend>
-          {(Object.keys(PRIVACY_LABELS) as (keyof PrivacySettings)[]).map((k) => (
-            <label key={k} className="check">
-              <input type="checkbox" checked={privacy[k]} onChange={(e) => setPrivacy({ ...privacy, [k]: e.target.checked })} />
-              {PRIVACY_LABELS[k]}
-            </label>
-          ))}
-          <p className="muted small">Everything is hidden by default. Group members always see what you share with that group. Chats are never public.</p>
-        </fieldset>
+        <h2>Privacy</h2>
+        <p className="muted small">
+          Choose who sees each item on your profile (<Link to={`/u/${me.username}`}>@{me.username}</Link>): people in a challenge with you, your friends, or anyone (public). Everything is hidden by default, and people you block never see any of it. Group members always see what you share with that group. Chats are never public.
+        </p>
+        <PrivacyAudiences caption="Profile" items={PROFILE_ITEMS} value={privacy} onChange={setPrivacy} />
+        <PrivacyAudiences caption="Budget" items={BUDGET_ITEMS} value={privacy} onChange={setPrivacy} />
+        <ul className="muted small">
+          <li>Members of a budget challenge you're in always see your budget, % used and $ spent there: the game needs them.</li>
+          <li>Spending totals for group members: each budget challenge sees your counting spending split by category. Untick it and it sees only your total. For friends and the public: this month's non-essential totals on your profile.</li>
+          <li>Essentials (unless a challenge counts everything), income, notes on entries you didn't share and your own subcategory names are never shown to anyone.</li>
+        </ul>
         {status && <p role="status">{status}</p>}
         <button type="submit">Save</button>
       </form>

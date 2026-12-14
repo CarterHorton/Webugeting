@@ -1,13 +1,20 @@
+import type { BudgetMember, BudgetSnapshot } from "../../../shared/budget";
+import type { BudgetStanding } from "../../../shared/privacy";
+import type { BudgetPushTarget, BudgetRules, NewBudgetRules } from "../../../shared/budget-group";
 import { validateCustomCategory, type Category } from "../../../shared/categories";
+import { challengeTypeOf, type ChallengeType } from "../../../shared/challenge";
 import { buildWeeklySnapshot, metricFor, removeFromSnapshot, type LedgerEntry, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { addDays, isEntryDateLocked, latestPublishableWeek, toIsoDate, weekIdForDate } from "../../../shared/time";
-import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupStatus, GroupSummary } from "../../../shared/types";
+import type { ChatMessage, GroupDetail, GroupEntry, GroupMember, GroupSpendingData, GroupStatus, GroupSummary } from "../../../shared/types";
 import { GROUP_MAX_MEMBERS, slidingWindow, validateChatText, validateEntryInput } from "../../../shared/validation";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
+import { BudgetGroupService } from "./budget-group-service";
 
 export interface GroupMeta {
   id: string;
+  /** Missing on groups created before types existed (= "hustle"); read it with `challengeTypeOf`. */
+  type?: ChallengeType;
   name: string;
   description: string;
   ownerId: string;
@@ -20,10 +27,15 @@ export interface GroupMeta {
   lastPublishedWeek: string | null;
   /** Missing on groups created before the setting existed (= false). */
   trackExpenses?: boolean;
+  /** Budget challenges only (services/budget-group-service.ts). */
+  budget?: BudgetRules;
+  /** Budget challenges: when the first spending data arrived, which locks what counts. */
+  budgetDataAt?: number;
 }
 
 export interface NewGroup {
   id: string;
+  type: ChallengeType;
   name: string;
   description: string;
   startDate: string;
@@ -31,6 +43,8 @@ export interface NewGroup {
   inviteCode: string;
   owner: { userId: string; username: string };
   trackExpenses?: boolean;
+  /** Required for budget challenges. */
+  budget?: NewBudgetRules;
   now: number;
 }
 
@@ -47,6 +61,8 @@ export interface TickResult {
   name: string;
   /** Newest snapshot published during this tick, if any (used for the weekly email). */
   published: WeeklySnapshot | null;
+  /** The same for budget challenges (`published` is then null). */
+  budgetPublished: BudgetSnapshot | null;
   memberIds: string[];
   /** True once the group is archived and its final week is published: the cron can stop visiting it. */
   done: boolean;
@@ -66,8 +82,12 @@ export function groupStatus(meta: Pick<GroupMeta, "startDate" | "endDate" | "arc
 export class GroupService {
   /** Per-user chat send history; in memory is fine because it only throttles bursts. */
   private chatHistory = new Map<string, number[]>();
+  /** Budget-challenge rules, budgets, subcategories and spending (same store). */
+  readonly budget: BudgetGroupService;
 
-  constructor(private readonly store: EncryptedStore) {}
+  constructor(private readonly store: EncryptedStore) {
+    this.budget = new BudgetGroupService(store);
+  }
 
   private async meta(): Promise<GroupMeta> {
     const m = await this.store.get<GroupMeta>("meta");
@@ -91,6 +111,7 @@ export class GroupService {
     if (await this.store.get("meta")) throw conflict("Group already exists");
     const meta: GroupMeta = {
       id: g.id,
+      type: g.type,
       name: g.name,
       description: g.description,
       ownerId: g.owner.userId,
@@ -102,6 +123,12 @@ export class GroupService {
       lastPublishedWeek: null,
       trackExpenses: g.trackExpenses === true,
     };
+    if (g.type === "budget") {
+      if (!g.budget) throw badRequest("Choose what counts and the budget");
+      meta.trackExpenses = false;
+      meta.budget = g.budget.rules;
+      await this.budget.init(g.owner.userId, g.budget);
+    }
     await this.store.put("meta", meta);
     await this.store.put("members", [{ userId: g.owner.userId, username: g.owner.username, role: "owner", joinedAt: g.now }]);
     await this.store.put("categories", []);
@@ -112,12 +139,14 @@ export class GroupService {
     const [meta, members] = await Promise.all([this.meta(), this.members()]);
     return {
       id: meta.id,
+      type: challengeTypeOf(meta),
       name: meta.name,
       status: groupStatus(meta, now),
       startDate: meta.startDate,
       endDate: meta.endDate,
       memberCount: members.length,
       trackExpenses: meta.trackExpenses === true,
+      ...(meta.budget ? { budgetRules: meta.budget } : {}),
     };
   }
 
@@ -130,6 +159,8 @@ export class GroupService {
       members,
       customCategories: (await this.store.get<Category[]>("categories")) ?? [],
     };
+    const budgetView = await this.budget.view(meta, members, now);
+    if (budgetView) detail.budgetView = budgetView;
     if (meta.ownerId === userId) detail.inviteCode = meta.inviteCode;
     return detail;
   }
@@ -138,18 +169,30 @@ export class GroupService {
   async invitePreview(code: string, now: number): Promise<GroupSummary & { description: string }> {
     const meta = await this.meta();
     if (meta.inviteCode !== code) throw notFound("Invite link is invalid or has been replaced");
-    return { ...(await this.summary(now)), description: meta.description };
+    return this.preview(now);
   }
 
-  async join(user: UserRef, code: string, now: number): Promise<GroupSummary> {
+  /** The same, for someone a friend invited (the caller checked the invite). */
+  async preview(now: number): Promise<GroupSummary & { description: string }> {
+    return { ...(await this.summary(now)), description: (await this.meta()).description };
+  }
+
+  /** `budgetCents`: the joiner's own budget, required by budget challenges with personal budgets. */
+  async join(user: UserRef, code: string, now: number, budgetCents?: unknown): Promise<GroupSummary> {
     const [meta, members] = await Promise.all([this.meta(), this.members()]);
     if (meta.inviteCode !== code) throw notFound("Invite link is invalid or has been replaced");
     if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
     if (members.some((m) => m.userId === user.userId)) return this.summary(now);
     if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
+    await this.addMember(meta, members, user, now, budgetCents);
+    return this.summary(now);
+  }
+
+  private async addMember(meta: GroupMeta, members: GroupMember[], user: UserRef, now: number, budgetCents: unknown): Promise<void> {
+    const budget = this.budget.checkJoinBudget(meta, budgetCents);
     members.push({ userId: user.userId, username: user.username, role: "member", joinedAt: now });
     await this.store.put("members", members);
-    return this.summary(now);
+    await this.budget.saveJoinBudget(user.userId, budget);
   }
 
   /**
@@ -165,14 +208,13 @@ export class GroupService {
   }
 
   /** Joins through a friend's invite instead of the link. The inviter must still be a member. */
-  async joinByFriendInvite(user: UserRef, inviterId: string, now: number): Promise<GroupSummary> {
+  async joinByFriendInvite(user: UserRef, inviterId: string, now: number, budgetCents?: unknown): Promise<GroupSummary> {
     const [meta, members] = await Promise.all([this.meta(), this.members()]);
     if (members.some((m) => m.userId === user.userId)) return this.summary(now);
     if (!members.some((m) => m.userId === inviterId)) throw badRequest("The friend who invited you has left this challenge");
     if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
     if (members.length >= GROUP_MAX_MEMBERS) throw badRequest(`Groups are limited to ${GROUP_MAX_MEMBERS} members`);
-    members.push({ userId: user.userId, username: user.username, role: "member", joinedAt: now });
-    await this.store.put("members", members);
+    await this.addMember(meta, members, user, now, budgetCents);
     return this.summary(now);
   }
 
@@ -210,6 +252,79 @@ export class GroupService {
     return this.summary(now);
   }
 
+  // ----- budget challenges (services/budget-group-service.ts) -----
+
+  /** Owner-only: what counts (until the first spending data), the shared amount and period (until the start). */
+  async updateBudgetRules(userId: string, raw: unknown, now: number): Promise<GroupSummary> {
+    const { meta } = await this.requireMember(userId);
+    if (meta.ownerId !== userId) throw forbidden("Only the group owner can change the rules");
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    await this.store.put("meta", this.budget.updateRules(meta, raw, now));
+    return this.summary(now);
+  }
+
+  /** Owner-only. A subcategory under a base category; see shared/budget-group.ts for the counting rules. */
+  async addBudgetSubcategory(userId: string, raw: { label?: unknown; parentId?: unknown; counts?: unknown }, now: number) {
+    const { meta } = await this.requireMember(userId);
+    if (!meta.budget) throw badRequest("Only budget challenges have spending subcategories");
+    if (meta.ownerId !== userId) throw forbidden("Only the group owner can add subcategories");
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    return this.budget.addSubcategory(meta, raw);
+  }
+
+  /** For the Worker before it sends this member's spending (services/budget-sync.ts). Null when the group takes none. */
+  async budgetPushTarget(userId: string, now: number): Promise<BudgetPushTarget | null> {
+    const { meta, me } = await this.requireMember(userId);
+    return this.budget.pushTarget(meta, me, groupStatus(meta, now) === "archived");
+  }
+
+  /** A member's days, already filtered by the Worker; re-checked here. */
+  async receiveBudgetDays(userId: string, days: unknown, now: number): Promise<{ stored: string[] }> {
+    const { meta, me } = await this.requireMember(userId);
+    if (groupStatus(meta, now) === "archived") return { stored: [] };
+    return this.budget.receiveDays(meta, me, days, now);
+  }
+
+  /**
+   * A member's row on this budget challenge's latest published board (the final results once
+   * it has ended), for their profile; who may see it is decided there. Null before the first
+   * board, for hustle challenges and for non-members.
+   */
+  async budgetStanding(userId: string): Promise<BudgetStanding | null> {
+    const meta = await this.meta();
+    if (!meta.budget || !(await this.members()).some((m) => m.userId === userId)) return null;
+    const { weeks, final } = await this.budget.snapshots();
+    const board = final ?? weeks[0];
+    const row = board?.cumulative.find((r) => r.userId === userId);
+    if (!board || !row) return null;
+    return { groupId: meta.id, name: meta.name, rank: row.rank, memberCount: board.cumulative.length, pctLeft: row.pctLeft, weekEnd: board.weekEnd, final: board.final };
+  }
+
+  /** The member hid their spending split by category (privacy); also applies after they left. */
+  async hideBudgetSplit(userId: string): Promise<void> {
+    if ((await this.meta()).budget) await this.budget.hideSplit(userId);
+  }
+
+  /** Published budget boards, newest first, and the final results once the challenge has ended. */
+  async budgetSnapshots(userId: string): Promise<{ weeks: BudgetSnapshot[]; final: BudgetSnapshot | null }> {
+    const { meta } = await this.requireMember(userId);
+    if (!meta.budget) throw badRequest("Only budget challenges have budget boards");
+    return this.budget.snapshots();
+  }
+
+  /** Members' days and shared entries, for the live board and the feed. */
+  async spending(userId: string): Promise<GroupSpendingData> {
+    const { meta, members } = await this.requireMember(userId);
+    if (!meta.budget) throw badRequest("Only budget challenges have spending");
+    return this.budget.spending(members);
+  }
+
+  /** A member's own budget, in personal mode, until the challenge starts. */
+  async setMyBudget(userId: string, raw: unknown, now: number): Promise<void> {
+    const { meta } = await this.requireMember(userId);
+    await this.budget.setMyBudget(meta, userId, raw, now);
+  }
+
   /** Any member may add a category (see QUESTIONS.md). */
   async addCategory(userId: string, label: string, now: number): Promise<Category> {
     const { meta } = await this.requireMember(userId);
@@ -229,6 +344,7 @@ export class GroupService {
     // so it must not block someone whose local date already reached the start; the
     // date-window + future-date checks below decide whether the entry's date is allowed.
     if (groupStatus(meta, now) === "archived") throw badRequest(`"${meta.name}" has ended and no longer accepts entries`);
+    if (challengeTypeOf(meta) === "budget") throw badRequest(`${meta.name} is a budget challenge: log spending on the Spending page`);
     const customCategories = (await this.store.get<Category[]>("categories")) ?? [];
     const v = validateEntryInput(raw, now, {
       customCategories,
@@ -279,8 +395,9 @@ export class GroupService {
 
   // ----- leaderboard -----
 
-  async snapshots(userId: string): Promise<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null }> {
-    await this.requireMember(userId);
+  async snapshots(userId: string): Promise<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null } | { weeks: BudgetSnapshot[]; final: BudgetSnapshot | null }> {
+    const { meta } = await this.requireMember(userId);
+    if (meta.budget) return this.budget.snapshots();
     const weeks = (await this.store.list<WeeklySnapshot>({ prefix: "snap:", reverse: true })).map(([, s]) => s);
     const final = (await this.store.get<WeeklySnapshot>("final")) ?? null;
     return { weeks, final };
@@ -302,25 +419,38 @@ export class GroupService {
     const target = latest < lastWeek ? latest : lastWeek;
 
     let entries: LedgerEntry[] | null = null;
+    let scoring: BudgetMember[] | null = null;
     let published: WeeklySnapshot | null = null;
+    let budgetPublished: BudgetSnapshot | null = null;
     let week = meta.lastPublishedWeek ? addDays(meta.lastPublishedWeek, 7) : firstWeek;
     for (; week <= target; week = addDays(week, 7)) {
-      entries ??= await this.allEntries();
-      published = buildWeeklySnapshot(week, refs, entries, now, false, metricFor(meta.trackExpenses));
-      await this.store.put(`snap:${week}`, published);
+      if (meta.budget) {
+        scoring ??= await this.budget.scoringMembers(meta, members);
+        budgetPublished = await this.budget.publish(meta, scoring, week, now, false);
+      } else {
+        entries ??= await this.allEntries();
+        published = buildWeeklySnapshot(week, refs, entries, now, false, metricFor(meta.trackExpenses));
+        await this.store.put(`snap:${week}`, published);
+      }
       meta.lastPublishedWeek = week;
     }
 
     if (meta.archivedAt === null && toIsoDate(now) >= meta.endDate) {
-      entries ??= await this.allEntries();
       meta.archivedAt = now;
-      await this.store.put("final", buildWeeklySnapshot(lastWeek, refs, entries, now, true, metricFor(meta.trackExpenses)));
+      if (meta.budget) {
+        scoring ??= await this.budget.scoringMembers(meta, members);
+        await this.budget.publish(meta, scoring, lastWeek, now, true);
+      } else {
+        entries ??= await this.allEntries();
+        await this.store.put("final", buildWeeklySnapshot(lastWeek, refs, entries, now, true, metricFor(meta.trackExpenses)));
+      }
     }
     await this.store.put("meta", meta);
 
     return {
       name: meta.name,
       published,
+      budgetPublished,
       memberIds: members.map((m) => m.userId),
       done: meta.archivedAt !== null && meta.lastPublishedWeek === lastWeek,
     };
@@ -359,6 +489,7 @@ export class GroupService {
     }
     const final = await this.store.get<WeeklySnapshot>("final");
     if (final) await this.store.put("final", removeFromSnapshot(final, userId, remaining));
+    await this.budget.purgeUser(userId);
 
     if (meta.ownerId === userId) {
       const heir = [...members].sort((a, b) => a.joinedAt - b.joinedAt)[0] as GroupMember;

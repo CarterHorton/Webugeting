@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../worker/src/errors";
 import { checkDeletionConfirmation, planDeletion, runDeletionSteps, type DeletionPorts, type DeletionStep } from "../../worker/src/services/account-deletion";
+import { RegistryService } from "../../worker/src/services/registry-service";
 import { UserService } from "../../worker/src/services/user-service";
 import { makeStore } from "./helpers";
 
@@ -115,6 +116,43 @@ describe("UserService deletion helpers", () => {
     expect(data.entries.map((e) => e.id)).toEqual(["e1"]);
   });
 
+  it("plans budget challenges like any group, and never takes spending or income out of global stats", async () => {
+    const u = await user();
+    const now = Date.parse("2026-12-09T12:00:00Z");
+    await u.addGroup({ id: "g-budget", name: "No-Takeout December", type: "budget" });
+    // Personal budgeting: nothing here was ever sent to global stats.
+    await u.spending.addSubcategory({ label: "Gym", parentId: "healthcare" });
+    await u.spending.setEssentials({ healthcare: false });
+    await u.spending.addEntry({ amountCents: 450, date: "2026-12-08", categoryId: "coffee", note: "latte" }, "e-coffee-0001", now);
+    await u.spending.checkIn("2026-12-07", now);
+    await u.spending.addRule({ amountCents: 120_000, categoryId: "housing", note: "Rent", schedule: { every: "month", day: 1 } }, "rule-rent-001", now);
+    await u.addEntry(entry("i1", { kind: "income", categoryId: "job-income", amountCents: 250_000, shareNote: false, groupIds: [] }));
+    // The only thing global stats ever counted: a hustle entry shared with a group.
+    await u.addEntry(entry("h1", { groupIds: ["g-hustle"] }));
+
+    expect(planDeletion({ ...(await u.collectForDeletion()), today: "2026-12-09" })).toEqual([
+      { kind: "global", categoryId: "delivery", date: "2026-12-08", cents: 1000, entries: 1 },
+      { kind: "group", groupId: "g-budget" },
+      { kind: "group", groupId: "g-hustle" },
+    ]);
+  });
+
+  it("a wiped account keeps no spending, and the daily job can't bring recurring entries back", async () => {
+    const { raw, store } = await makeStore();
+    const u = new UserService(store);
+    await u.create({ userId: "u1", username: "alice", email: "alice@example.com", passwordHash: "h", googleLinked: false, emailOptIn: false, now: 0 });
+    const dec9 = Date.parse("2026-12-09T12:00:00Z");
+    await u.spending.addRule({ amountCents: 120_000, categoryId: "housing", note: "Rent", schedule: { every: "month", day: 1 } }, "rule-rent-001", dec9);
+    await u.spending.addEntry({ amountCents: 450, date: "2026-12-08", categoryId: "coffee" }, "e-coffee-0001", dec9);
+    // UserDO.deleteAccount: erase the whole object, then keep only the purge job.
+    raw.data.clear();
+    await store.put("deletion", { userId: "u1", steps: [{ kind: "group", groupId: "g1" }] });
+
+    // Mid-deletion (and after): no rules to run, so the daily job stops visiting them.
+    expect(await u.spending.runRecurring(Date.parse("2027-01-02T09:00:00Z"))).toEqual({ created: 0, rules: 0, dates: [] });
+    expect([...raw.data.keys()]).toEqual(["deletion"]);
+  });
+
   it("forgetUser cleans social state and inbox, and does nothing for a missing account", async () => {
     const u = await user();
     await u.social.noteBlockedBy("u2");
@@ -125,6 +163,19 @@ describe("UserService deletion helpers", () => {
     const { raw, store } = await makeStore();
     await new UserService(store).forgetUser("u2");
     expect(raw.data.size).toBe(0);
+  });
+});
+
+describe("releasing a deleted account in the registry", () => {
+  it("frees the login and stops the daily job visiting them for recurring entries", async () => {
+    const r = new RegistryService((await makeStore("reg")).store);
+    const claim = { userId: "u1", username: "alice", emailIndex: "e-idx" };
+    await r.claimAccount(claim);
+    await r.addRecurringUser("u1");
+    await r.addRecurringUser("u2");
+    await r.releaseAccount(claim);
+    expect(await r.isUsernameAvailable("alice")).toBe(true);
+    expect(await r.listRecurringUsers()).toEqual(["u2"]);
   });
 });
 

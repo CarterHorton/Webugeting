@@ -1,3 +1,5 @@
+import { validateBudgetRules, type NewBudgetRules } from "./budget-group";
+import { parseNewChallengeType, type ChallengeType } from "./challenge";
 import { isKnownCategory, type Category } from "./categories";
 import { validateAmountCents } from "./money";
 import { err, ok, type Result } from "./result";
@@ -57,17 +59,22 @@ export function validateEntryInput(
 }
 
 export interface GroupInput {
+  type: ChallengeType;
   name: string;
   description: string;
   startDate: string;
   endDate: string;
   /** When true, members log expenses and the leaderboard ranks by profit (earned - spent). */
   trackExpenses: boolean;
+  /** Budget challenges only: what counts and the budget (shared/budget-group.ts). */
+  budget?: NewBudgetRules;
 }
 
 export function validateGroupInput(raw: unknown, today: string): Result<GroupInput> {
   if (!raw || typeof raw !== "object") return err("Invalid group");
   const r = raw as Record<string, unknown>;
+  const type = parseNewChallengeType(r.type);
+  if (!type.ok) return type;
   const name = typeof r.name === "string" ? r.name.trim().replace(/\s+/g, " ") : "";
   if (name.length < GROUP_NAME_MIN || name.length > GROUP_NAME_MAX) {
     return err(`Group name must be ${GROUP_NAME_MIN}-${GROUP_NAME_MAX} characters`);
@@ -85,7 +92,12 @@ export function validateGroupInput(raw: unknown, today: string): Result<GroupInp
   }
   const end = computeGroupEndDate(startDate, d as GroupDuration);
   if (!end.ok) return end;
-  return ok({ name, description, startDate, endDate: end.value, trackExpenses: r.trackExpenses === true });
+  if (type.value === "budget") {
+    const budget = validateBudgetRules(r.budget);
+    if (!budget.ok) return budget;
+    return ok({ type: type.value, name, description, startDate, endDate: end.value, trackExpenses: false, budget: budget.value });
+  }
+  return ok({ type: type.value, name, description, startDate, endDate: end.value, trackExpenses: r.trackExpenses === true });
 }
 
 export function validateChatText(raw: unknown): Result<string> {

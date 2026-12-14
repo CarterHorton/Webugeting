@@ -1,3 +1,5 @@
+import type { BudgetRules, GroupSpendingDay, GroupSubcategory, SharedSpend } from "./budget-group";
+import type { ChallengeType } from "./challenge";
 import type { Appearance } from "./appearance";
 import type { HustleProfile, HustleSuggestion, OnboardingStep } from "./onboarding";
 import type { ReportReason } from "./reports";
@@ -42,6 +44,8 @@ export interface OnboardingSummary {
 
 export interface PrivateEntry {
   id: string;
+  /** "income" is private "Job / other income" (shared/income.ts); missing means a hustle entry. */
+  kind?: "hustle" | "income";
   amountCents: number;
   /** Missing on entries logged before expense tracking existed (treat as 0). */
   expenseCents?: number;
@@ -64,6 +68,7 @@ export interface GroupMember {
 
 export interface GroupSummary {
   id: string;
+  type: ChallengeType;
   name: string;
   status: GroupStatus;
   startDate: string;
@@ -71,6 +76,20 @@ export interface GroupSummary {
   memberCount: number;
   /** Members log expenses and the leaderboard ranks by profit. */
   trackExpenses: boolean;
+  /** Budget challenges only: what counts and the budget. */
+  budgetRules?: BudgetRules;
+}
+
+/** A budget challenge as its members see it (docs/BUDGET_CHALLENGE.md §5, §9). */
+export interface BudgetGroupView {
+  /** Every member's budget amount for the rules' period. Always visible to the group. */
+  budgets: Record<string, number>;
+  /** Budgets are fixed: the challenge has started (late joiners set theirs when joining). */
+  budgetsLocked: boolean;
+  /** What counts and subcategory settings are fixed: the group's first spending data arrived. */
+  rulesLocked: boolean;
+  /** The owner's subcategories. Members' personal subcategories never appear in a group. */
+  subcategories: GroupSubcategory[];
 }
 
 export interface GroupDetail extends GroupSummary {
@@ -78,8 +97,18 @@ export interface GroupDetail extends GroupSummary {
   ownerId: string;
   members: GroupMember[];
   customCategories: Category[];
+  /** Budget challenges only. */
+  budgetView?: BudgetGroupView;
   /** Only returned to the owner. */
   inviteCode?: string;
+}
+
+/** GET /api/groups/:id/spending: what a budget challenge's members see of each other's spending. */
+export interface GroupSpendingData {
+  /** One row per member per day with anything in it: counting totals, logged, check-in. */
+  days: (Omit<GroupSpendingDay, "shared"> & { userId: string })[];
+  /** Entries members chose to share, newest first. */
+  feed: (SharedSpend & { userId: string; username: string })[];
 }
 
 export interface GroupEntry {

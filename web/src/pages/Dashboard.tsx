@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { categoryLabel, DEFAULT_CATEGORIES, type Category } from "../../../shared/categories";
+import { hustleEntries } from "../../../shared/income";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import { isEntryDateLocked, weekIdForDate } from "../../../shared/time";
+import { CHALLENGE_TYPE_LABEL } from "../../../shared/challenge";
 import type { GroupDetail, GroupSummary, OnboardingView, PrivateEntry } from "../../../shared/types";
 import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
@@ -27,7 +29,8 @@ export function Dashboard() {
     try {
       const [g, e] = await Promise.all([api<GroupSummary[]>("/groups"), api<PrivateEntry[]>("/me/entries")]);
       setGroups(g);
-      setEntries(e);
+      // Private job income lives on the Spending page; hustle stats never include it.
+      setEntries(hustleEntries(e));
       setDetails(await Promise.all(g.filter((x) => x.status !== "archived").map((x) => api<GroupDetail>(`/groups/${x.id}`))));
     } catch (err) {
       setLoadError(errorText(err));
@@ -80,7 +83,7 @@ export function Dashboard() {
       </div>
 
       <div className="grid">
-        <EntryForm groups={details} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
+        <EntryForm groups={details.filter((d) => d.type === "hustle")} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
 
         <section className="card">
           <div className="row spread">
@@ -96,7 +99,7 @@ export function Dashboard() {
                   <Link to={`/groups/${g.id}`}>{g.name}</Link>{" "}
                   <span className={`badge ${g.status}`}>{g.status}</span>
                   <div className="muted small">
-                    {g.memberCount} member{g.memberCount === 1 ? "" : "s"} · {g.startDate} → {g.endDate}
+                    {CHALLENGE_TYPE_LABEL[g.type]} · {g.memberCount} member{g.memberCount === 1 ? "" : "s"} · {g.startDate} → {g.endDate}
                   </div>
                 </li>
               ))}

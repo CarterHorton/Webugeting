@@ -1,3 +1,4 @@
+import { budgetLeaderLine, type BudgetSnapshot } from "../../shared/budget";
 import type { WeeklySnapshot } from "../../shared/leaderboard";
 import { formatCents } from "../../shared/money";
 import { defangLinks, reportReasonLabel } from "../../shared/reports";
@@ -67,6 +68,15 @@ export function weeklyLeaderEmail(to: string, groupName: string, groupUrl: strin
   const subject = `${groupName}: week of ${snap.weekStart} results`;
   const text = `${leaderLine}\n${overallLine}\n\nSee the full leaderboard: ${groupUrl}\n\nYou can turn off these emails in Settings.`;
   const html = `<p>${escapeHtml(leaderLine)}</p>${overallLine ? `<p>${escapeHtml(overallLine)}</p>` : ""}<p><a href="${escapeHtml(groupUrl)}">See the full leaderboard</a></p><p style="color:#666;font-size:12px">You can turn off these emails in Settings.</p>`;
+  return { to, subject, text, html };
+}
+
+/** The Sunday email for a budget challenge: the leader and how far under budget they finished, or that nobody led. */
+export function budgetLeaderEmail(to: string, groupName: string, groupUrl: string, snap: BudgetSnapshot): EmailMessage {
+  const leaderLine = budgetLeaderLine(snap);
+  const subject = `${groupName}: week of ${snap.weekStart} results`;
+  const text = `${leaderLine}\n\nSee the full leaderboard: ${groupUrl}\n\nYou can turn off these emails in Settings.`;
+  const html = `<p>${escapeHtml(leaderLine)}</p><p><a href="${escapeHtml(groupUrl)}">See the full leaderboard</a></p><p style="color:#666;font-size:12px">You can turn off these emails in Settings.</p>`;
   return { to, subject, text, html };
 }
 

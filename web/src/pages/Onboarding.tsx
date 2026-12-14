@@ -16,7 +16,7 @@ import {
   type HustleProfile,
   type OnboardingStep,
 } from "../../../shared/onboarding";
-import type { PrivacySettings } from "../../../shared/privacy";
+import { EVERYONE, NOBODY, PROFILE_ITEMS, type PrivacySettings } from "../../../shared/privacy";
 import type { OnboardingView } from "../../../shared/types";
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
@@ -440,7 +440,7 @@ function AppearanceStep(p: StepProps) {
 type PresetChoice = (typeof PRIVACY_PRESETS)[number]["id"] | "custom";
 
 function presetFor(privacy: PrivacySettings): PresetChoice {
-  const same = (x: PrivacySettings) => (Object.keys(x) as (keyof PrivacySettings)[]).every((k) => x[k] === privacy[k]);
+  const same = (x: PrivacySettings) => PROFILE_ITEMS.every((k) => JSON.stringify(x[k]) === JSON.stringify(privacy[k]));
   return PRIVACY_PRESETS.find((p) => same(privacyForPreset(p.id)))?.id ?? "custom";
 }
 
@@ -449,7 +449,7 @@ function PrivacyStep(p: StepProps) {
   const [custom, setCustom] = useState<PrivacySettings>(p.view.privacy);
   const [emailOptIn, setEmailOptIn] = useState(p.view.emailOptIn);
   const shown = preset === "custom" ? custom : privacyForPreset(preset);
-  const visible = (Object.keys(PRIVACY_LABELS) as (keyof PrivacySettings)[]).filter((k) => shown[k]);
+  const visible = PROFILE_ITEMS.filter((k) => shown[k].public);
   return (
     <StepCard
       {...p}
@@ -474,9 +474,9 @@ function PrivacyStep(p: StepProps) {
       {preset === "custom" && (
         <fieldset>
           <legend>Show on my public profile</legend>
-          {(Object.keys(PRIVACY_LABELS) as (keyof PrivacySettings)[]).map((k) => (
+          {PROFILE_ITEMS.map((k) => (
             <label key={k} className="check">
-              <input type="checkbox" checked={custom[k]} onChange={(e) => setCustom({ ...custom, [k]: e.target.checked })} />
+              <input type="checkbox" checked={custom[k].public} onChange={(e) => setCustom({ ...custom, [k]: e.target.checked ? EVERYONE : NOBODY })} />
               {PRIVACY_LABELS[k]}
             </label>
           ))}

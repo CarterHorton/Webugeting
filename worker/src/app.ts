@@ -1,11 +1,14 @@
 import { isDefaultCategory } from "../../shared/categories";
 import { validateEmail } from "../../shared/email";
+import { INCOME_CATEGORY_ID, validateIncomeInput } from "../../shared/income";
 import { checkPassword } from "../../shared/password";
-import { toIsoDate } from "../../shared/time";
+import { addDays, isValidIsoDate, toIsoDate } from "../../shared/time";
 import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
 import { canAct, canGrant, canReviewConversation, isDiscoverable, isRole, isStaff, ROLES, validateReason, type Role, type StaffAction } from "../../shared/roles";
 import { cleanReportText, validateReportInput } from "../../shared/reports";
 import type { AuditEntry, ChatMessage, ChatReport, PrivateEntry } from "../../shared/types";
+import type { BudgetStanding } from "../../shared/privacy";
+import type { GroupRef } from "./services/user-service";
 import { normalizeUsername, validateNewUsername, validateUsername } from "../../shared/username";
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
 import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
@@ -27,6 +30,7 @@ import { RESET_TTL_MS } from "./services/password-reset";
 import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, unblockUser, type SocialPort } from "./services/friend-flows";
 import { directChatName } from "./services/direct-chat-service";
 import type { IncomingResult, Person } from "./services/social-service";
+import { resendSpendingSplit, syncUserSpending } from "./spending-sync";
 
 interface Ctx {
   request: Request;
@@ -415,7 +419,12 @@ router.on("GET", "/api/me", async (ctx) => {
 router.on("PATCH", "/api/me", async (ctx) => {
   const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
-  return json(await unwrap(userObj(ctx.env, s.userId).updateProfile(body)));
+  const user = userObj(ctx.env, s.userId);
+  const before = (await unwrap(user.getMe())).privacy.showSpendingTotals.members;
+  const me = await unwrap(user.updateProfile(body));
+  // Budget challenges see the split by category only while this is on (shared/privacy.ts).
+  if (me.privacy.showSpendingTotals.members !== before) await resendSpendingSplit(ctx.env, s.userId, ctx.now);
+  return json(me);
 });
 
 /**
@@ -477,6 +486,22 @@ router.on("POST", "/api/me/entries", async (ctx) => {
   const s = await requireSession(ctx);
   const env = ctx.env;
   const body = await readJson(ctx.request);
+  // Private "Job / other income": stored only in the user's own object. Never sent to a group or global stats.
+  if (body.kind === "income") {
+    const v = validateIncomeInput(body, ctx.now);
+    if (!v.ok) throw badRequest(v.error);
+    const entry: PrivateEntry = {
+      id: randomId(),
+      kind: "income",
+      ...v.value,
+      categoryId: INCOME_CATEGORY_ID,
+      shareNote: false,
+      groupIds: [],
+      createdAt: ctx.now,
+    };
+    await unwrap(userObj(env, s.userId).addEntry(entry));
+    return json({ entry, errors: [] }, { status: 201 });
+  }
   const groupIds = Array.isArray(body.groupIds) ? [...new Set(body.groupIds.filter((g): g is string => typeof g === "string"))] : [];
   if (groupIds.length > 20) throw badRequest("Too many groups selected");
 
@@ -516,6 +541,101 @@ router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
   const entry = await unwrap(userObj(env, s.userId).deleteEntry(id, ctx.now));
   for (const gid of entry.groupIds) await unwrap(groupObj(env, gid).removeEntry(s.userId, id, ctx.now));
   if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalContributionCents(entry), entry.date, -1));
+  return json({ ok: true });
+});
+
+// ----- personal budgeting: spending ledger (docs/BUDGET_CHALLENGE.md §2-3) -----
+// Spending stays in the user's own object: it never goes to groups, profiles or global stats here.
+
+function requireDate(params: Params, key: string): string {
+  const v = params[key];
+  if (!v || !isValidIsoDate(v)) throw new AppError(404, "Not found");
+  return v;
+}
+
+const SUBCATEGORY_ID_RE = /^p-[a-z0-9-]{1,40}$/;
+
+router.on("GET", "/api/me/spending/entries", async (ctx) => {
+  const s = await requireSession(ctx);
+  const range = { startDate: ctx.url.searchParams.get("from") ?? "", endDate: ctx.url.searchParams.get("to") ?? "" };
+  return json(await unwrap(userObj(ctx.env, s.userId).spendingLedger(range)));
+});
+
+// Every change to a date is then sent to the user's budget challenges, filtered to what each
+// counts (spending-sync.ts). Nothing else about spending reaches a group.
+
+router.on("POST", "/api/me/spending/entries", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const entry = await unwrap(userObj(ctx.env, s.userId).addSpending(body, randomId(), ctx.now));
+  await syncUserSpending(ctx.env, s.userId, [entry.date], ctx.now);
+  return json(entry, { status: 201 });
+});
+
+router.on("DELETE", "/api/me/spending/entries/:date/:id", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const date = requireDate(params, "date");
+  await unwrap(userObj(ctx.env, s.userId).deleteSpending(date, requireId(params, "id"), ctx.now));
+  await syncUserSpending(ctx.env, s.userId, [date], ctx.now);
+  return json({ ok: true });
+});
+
+/** "No counted spending today": one per date, locked with the week like entries. */
+router.on("POST", "/api/me/check-ins", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const checkIn = await unwrap(userObj(ctx.env, s.userId).checkIn(String(body.date ?? ""), ctx.now));
+  await syncUserSpending(ctx.env, s.userId, [checkIn.date], ctx.now);
+  return json(checkIn, { status: 201 });
+});
+
+router.on("DELETE", "/api/me/check-ins/:date", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const date = requireDate(params, "date");
+  await unwrap(userObj(ctx.env, s.userId).removeCheckIn(date, ctx.now));
+  await syncUserSpending(ctx.env, s.userId, [date], ctx.now);
+  return json({ ok: true });
+});
+
+router.on("GET", "/api/me/spending/setup", async (ctx) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).spendingSetup()));
+});
+
+router.on("POST", "/api/me/spending/subcategories", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  return json(await unwrap(userObj(ctx.env, s.userId).addSpendingSubcategory({ label: body.label, parentId: body.parentId })), { status: 201 });
+});
+
+router.on("DELETE", "/api/me/spending/subcategories/:id", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const id = params.id ?? "";
+  if (!SUBCATEGORY_ID_RE.test(id)) throw new AppError(404, "Not found");
+  await unwrap(userObj(ctx.env, s.userId).removeSpendingSubcategory(id));
+  return json({ ok: true });
+});
+
+router.on("PUT", "/api/me/spending/essentials", async (ctx) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(userObj(ctx.env, s.userId).setSpendingEssentials(await readJson(ctx.request))));
+});
+
+/** Recurring spending: saved on the user, who is then listed for the daily job (worker/src/cron.ts). */
+router.on("POST", "/api/me/spending/rules", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  // Listed first: if saving the rule fails, the daily job finds no rules and unlists the user.
+  await unwrap(registry(ctx.env).addRecurringUser(s.userId));
+  const rule = await unwrap(userObj(ctx.env, s.userId).addRecurringRule(body, randomId(), ctx.now));
+  // A rule due today has already logged today's entry.
+  await syncUserSpending(ctx.env, s.userId, [toIsoDate(ctx.now)], ctx.now);
+  return json(rule, { status: 201 });
+});
+
+router.on("DELETE", "/api/me/spending/rules/:id", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).removeRecurringRule(requireId(params, "id")));
   return json({ ok: true });
 });
 
@@ -578,6 +698,14 @@ async function notifyModerators(env: Env, report: ChatReport): Promise<void> {
 
 // ----- public profiles -----
 
+/** A user's rows on their budget challenges' latest boards. A group that fails is left out rather than failing the profile. */
+async function budgetStandings(env: Env, groups: readonly GroupRef[], userId: string): Promise<BudgetStanding[]> {
+  const rows = await Promise.all(
+    groups.filter((g) => g.type === "budget").map((g) => unwrap(groupObj(env, g.id).budgetStanding(userId)).catch(() => null)),
+  );
+  return rows.filter((r): r is BudgetStanding => r !== null);
+}
+
 /** Resolves "@name" (or "name") to a user, or 404. */
 async function findUser(env: Env, raw: unknown): Promise<Person> {
   const name = validateUsername(normalizeUsername(String(raw ?? "")));
@@ -598,8 +726,12 @@ async function discoverUser(env: Env, raw: unknown, viewerId: string | null): Pr
 }
 
 router.on("GET", "/api/users/:username", async (ctx, params) => {
-  const user = await discoverUser(ctx.env, params.username, ctx.session?.userId ?? null);
-  return json(await unwrap(userObj(ctx.env, user.userId).getPublicProfile()));
+  const viewerId = ctx.session?.userId ?? null;
+  const user = await discoverUser(ctx.env, params.username, viewerId);
+  // Who is looking decides what they see (friends and challenge members may see more; see shared/privacy.ts).
+  const viewer = viewerId ? { userId: viewerId, groupIds: (await unwrap(userObj(ctx.env, viewerId).listGroups())).map((g) => g.id) } : undefined;
+  const owner = userObj(ctx.env, user.userId);
+  return json(await unwrap(owner.getPublicProfile(viewer, ctx.now, await budgetStandings(ctx.env, await unwrap(owner.listGroups()), user.userId))));
 });
 
 // ----- friends & blocking -----
@@ -730,7 +862,7 @@ router.on("POST", "/api/groups", async (ctx) => {
   const inviteCode = randomId(12);
   const summary = await unwrap(groupObj(env, id).create({ id, ...v.value, inviteCode, owner: s, now: ctx.now }));
   await unwrap(registry(env).registerGroup(id, inviteCode));
-  await unwrap(userObj(env, s.userId).addGroup({ id, name: summary.name }));
+  await unwrap(userObj(env, s.userId).addGroup({ id, name: summary.name, type: summary.type }));
   return json(summary, { status: 201 });
 });
 
@@ -744,6 +876,31 @@ router.on("PATCH", "/api/groups/:id", async (ctx, params) => {
   const body = await readJson(ctx.request);
   if (typeof body.trackExpenses !== "boolean") throw badRequest("Nothing to update");
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).setTrackExpenses(s.userId, body.trackExpenses, ctx.now)));
+});
+
+/** Budget challenges: the owner changes what counts (until the first spending) or the shared budget (until the start). */
+router.on("PATCH", "/api/groups/:id/budget", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).updateBudgetRules(s.userId, body, ctx.now)));
+});
+
+/** Budget challenges: the owner adds a spending subcategory (members' entries still store the base category). */
+router.on("POST", "/api/groups/:id/subcategories", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const sub = await unwrap(
+    groupObj(ctx.env, requireId(params, "id")).addBudgetSubcategory(s.userId, { label: body.label, parentId: body.parentId, counts: body.counts }, ctx.now),
+  );
+  return json(sub, { status: 201 });
+});
+
+/** Budget challenges with personal budgets: your own budget, until the challenge starts. */
+router.on("PUT", "/api/groups/:id/my-budget", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  await unwrap(groupObj(ctx.env, requireId(params, "id")).setMyBudget(s.userId, body.amountCents, ctx.now));
+  return json({ ok: true });
 });
 
 router.on("POST", "/api/groups/:id/leave", async (ctx, params) => {
@@ -781,6 +938,12 @@ router.on("GET", "/api/groups/:id/entries", async (ctx, params) => {
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).listEntries(s.userId)));
 });
 
+/** Budget challenges: members' counting days and shared entries; the browser computes the live board. */
+router.on("GET", "/api/groups/:id/spending", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).spending(s.userId)));
+});
+
 router.on("GET", "/api/groups/:id/leaderboard", async (ctx, params) => {
   const s = await requireSession(ctx);
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).snapshots(s.userId)));
@@ -812,6 +975,13 @@ router.on("GET", "/api/groups/:id/chat", async (ctx, params) => {
 
 // ----- invites -----
 
+/** A budget challenge scores a joiner from the day they join: send what they already logged for it (today, plus the time-zone day ahead). */
+async function sendJoinersSpending(ctx: Ctx, userId: string, groupId: string, type: string): Promise<void> {
+  if (type !== "budget") return;
+  const today = toIsoDate(ctx.now);
+  await syncUserSpending(ctx.env, userId, [today, addDays(today, 1)], ctx.now, [groupId]);
+}
+
 async function groupForInvite(env: Env, code: string): Promise<string> {
   if (!ID_RE.test(code)) throw new AppError(404, "Invite link is invalid or has been replaced");
   const id = await unwrap(registry(env).lookupInvite(code));
@@ -829,8 +999,10 @@ router.on("POST", "/api/invites/:code/join", async (ctx, params) => {
   const s = await requireSession(ctx);
   const code = params.code ?? "";
   const id = await groupForInvite(ctx.env, code);
-  const summary = await unwrap(groupObj(ctx.env, id).join(s, code, ctx.now));
-  await unwrap(userObj(ctx.env, s.userId).addGroup({ id, name: summary.name }));
+  const body = await readJson(ctx.request);
+  const summary = await unwrap(groupObj(ctx.env, id).join(s, code, ctx.now, body.budgetCents));
+  await unwrap(userObj(ctx.env, s.userId).addGroup({ id, name: summary.name, type: summary.type }));
+  await sendJoinersSpending(ctx, s.userId, id, summary.type);
   return json(summary);
 });
 
@@ -856,10 +1028,20 @@ router.on("POST", "/api/me/group-invites/:groupId/accept", async (ctx, params) =
   const groupId = requireId(params, "groupId");
   const user = userObj(ctx.env, s.userId);
   const invite = await unwrap(user.getGroupInvite(groupId));
-  const summary = await unwrap(groupObj(ctx.env, groupId).joinByFriendInvite(me(s), invite.fromUserId, ctx.now));
-  await unwrap(user.addGroup({ id: groupId, name: summary.name }));
+  const body = await readJson(ctx.request);
+  const summary = await unwrap(groupObj(ctx.env, groupId).joinByFriendInvite(me(s), invite.fromUserId, ctx.now, body.budgetCents));
+  await unwrap(user.addGroup({ id: groupId, name: summary.name, type: summary.type }));
   await unwrap(user.removeGroupInvite(groupId));
+  await sendJoinersSpending(ctx, s.userId, groupId, summary.type);
   return json(summary);
+});
+
+/** What a friend invited you to (type, rules), so the join button can ask for your budget first. */
+router.on("GET", "/api/me/group-invites/:groupId", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const groupId = requireId(params, "groupId");
+  await unwrap(userObj(ctx.env, s.userId).getGroupInvite(groupId));
+  return json(await unwrap(groupObj(ctx.env, groupId).preview(ctx.now)));
 });
 
 router.on("DELETE", "/api/me/group-invites/:groupId", async (ctx, params) => {

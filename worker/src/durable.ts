@@ -3,8 +3,8 @@ import type { OnboardingStep } from "../../shared/onboarding";
 import type { Role } from "../../shared/roles";
 import type { AuditEntry } from "../../shared/types";
 import { DurableObject } from "cloudflare:workers";
-import type { PrivacySettings } from "../../shared/privacy";
-import { toIsoDate } from "../../shared/time";
+import type { BudgetStanding, PrivacySettings } from "../../shared/privacy";
+import { toIsoDate, type DateWindow } from "../../shared/time";
 import type { GroupInvite, PrivateEntry } from "../../shared/types";
 import { deriveAesKey, emailIndexKey, importMasterKey } from "./crypto/keys";
 import { blindIndex } from "./crypto/tokens";
@@ -18,7 +18,7 @@ import { GlobalStatsService } from "./services/global-stats-service";
 import { GroupService, type NewGroup, type UserRef } from "./services/group-service";
 import { RegistryService, type AccountClaim } from "./services/registry-service";
 import type { IncomingResult, Person } from "./services/social-service";
-import { UserService, type NewUser, type ProfilePatch } from "./services/user-service";
+import { UserService, type GroupRef, type NewUser, type ProfilePatch, type ProfileViewer } from "./services/user-service";
 
 /**
  * Thin Durable Object adapters. All business logic lives in ./services so it can
@@ -76,6 +76,9 @@ export class RegistryDO extends EncryptedDurableObject<RegistryService> {
   async audit(entry: AuditEntry) { return capture(async () => (await this.service()).audit(entry)); }
   async listAudit(limit: number, before: number | null) { return capture(async () => (await this.service()).listAudit(limit, before)); }
   async retireGroup(id: string) { return capture(async () => (await this.service()).retireGroup(id)); }
+  async addRecurringUser(userId: string) { return capture(async () => (await this.service()).addRecurringUser(userId)); }
+  async removeRecurringUser(userId: string) { return capture(async () => (await this.service()).removeRecurringUser(userId)); }
+  async listRecurringUsers() { return capture(async () => (await this.service()).listRecurringUsers()); }
   async setInvite(code: string, id: string) { return capture(async () => (await this.service()).setInvite(code, id)); }
   async lookupInvite(code: string) { return capture(async () => (await this.service()).lookupInvite(code)); }
   async forgetGroup(id: string, code: string | null) { return capture(async () => (await this.service()).forgetGroup(id, code)); }
@@ -118,9 +121,11 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async listEntries() { return capture(async () => (await this.service()).listEntries()); }
   async deleteEntry(id: string, now: number) { return capture(async () => (await this.service()).deleteEntry(id, now)); }
   async listGroups() { return capture(async () => (await this.service()).listGroups()); }
-  async addGroup(g: { id: string; name: string }) { return capture(async () => (await this.service()).addGroup(g)); }
+  async addGroup(g: GroupRef) { return capture(async () => (await this.service()).addGroup(g)); }
   async removeGroup(id: string) { return capture(async () => (await this.service()).removeGroup(id)); }
-  async getPublicProfile() { return capture(async () => (await this.service()).getPublicProfile()); }
+  async getPublicProfile(viewer: ProfileViewer | undefined, now: number, standings: BudgetStanding[]) {
+    return capture(async () => (await this.service()).getPublicProfile(viewer, now, standings));
+  }
   async setPrivacy(p: PrivacySettings) { return capture(async () => (await this.service()).updateProfile({ privacy: p })); }
 
   // ----- friends & blocks (see services/social-service.ts) -----
@@ -143,6 +148,21 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async receiveGroupInvite(i: GroupInvite) { return capture(async () => (await this.social()).receiveGroupInvite(i)); }
   async getGroupInvite(groupId: string) { return capture(async () => (await this.social()).getGroupInvite(groupId)); }
   async removeGroupInvite(groupId: string) { return capture(async () => (await this.social()).removeGroupInvite(groupId)); }
+
+  // ----- personal budgeting (see services/spending-service.ts) -----
+  private async spending() { return (await this.service()).spending; }
+  async addSpending(raw: unknown, id: string, now: number) { return capture(async () => (await this.spending()).addEntry(raw, id, now)); }
+  async spendingLedger(range: DateWindow) { return capture(async () => (await this.spending()).ledger(range)); }
+  async deleteSpending(date: string, id: string, now: number) { return capture(async () => (await this.spending()).deleteEntry(date, id, now)); }
+  async checkIn(date: string, now: number) { return capture(async () => (await this.spending()).checkIn(date, now)); }
+  async removeCheckIn(date: string, now: number) { return capture(async () => (await this.spending()).removeCheckIn(date, now)); }
+  async spendingSetup() { return capture(async () => (await this.spending()).setup()); }
+  async addSpendingSubcategory(raw: { label?: unknown; parentId?: unknown }) { return capture(async () => (await this.spending()).addSubcategory(raw)); }
+  async removeSpendingSubcategory(id: string) { return capture(async () => (await this.spending()).removeSubcategory(id)); }
+  async setSpendingEssentials(raw: unknown) { return capture(async () => (await this.spending()).setEssentials(raw)); }
+  async addRecurringRule(raw: unknown, id: string, now: number) { return capture(async () => (await this.spending()).addRule(raw, id, now)); }
+  async removeRecurringRule(id: string) { return capture(async () => (await this.spending()).removeRule(id)); }
+  async runRecurring(now: number) { return capture(async () => (await this.spending()).runRecurring(now)); }
 
   // ----- direct-message inbox -----
   async listConversations() { return capture(async () => (await this.service()).inbox.list()); }
@@ -302,7 +322,8 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
   async summary(now: number) { return capture(async () => (await this.service()).summary(now)); }
   async detail(userId: string, now: number) { return capture(async () => (await this.service()).detail(userId, now)); }
   async invitePreview(code: string, now: number) { return capture(async () => (await this.service()).invitePreview(code, now)); }
-  async join(u: UserRef, code: string, now: number) { return capture(async () => (await this.service()).join(u, code, now)); }
+  async join(u: UserRef, code: string, now: number, budgetCents?: unknown) { return capture(async () => (await this.service()).join(u, code, now, budgetCents)); }
+  async preview(now: number) { return capture(async () => (await this.service()).preview(now)); }
   async leave(userId: string) {
     return capture(async () => {
       await (await this.service()).leave(userId);
@@ -317,9 +338,19 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
   async checkFriendInvite(inviterId: string, targetId: string, now: number) {
     return capture(async () => (await this.service()).checkFriendInvite(inviterId, targetId, now));
   }
-  async joinByFriendInvite(u: UserRef, inviterId: string, now: number) {
-    return capture(async () => (await this.service()).joinByFriendInvite(u, inviterId, now));
+  async joinByFriendInvite(u: UserRef, inviterId: string, now: number, budgetCents?: unknown) {
+    return capture(async () => (await this.service()).joinByFriendInvite(u, inviterId, now, budgetCents));
   }
+  async updateBudgetRules(userId: string, raw: unknown, now: number) { return capture(async () => (await this.service()).updateBudgetRules(userId, raw, now)); }
+  async addBudgetSubcategory(userId: string, raw: { label?: unknown; parentId?: unknown; counts?: unknown }, now: number) {
+    return capture(async () => (await this.service()).addBudgetSubcategory(userId, raw, now));
+  }
+  async budgetPushTarget(userId: string, now: number) { return capture(async () => (await this.service()).budgetPushTarget(userId, now)); }
+  async receiveBudgetDays(userId: string, days: unknown, now: number) { return capture(async () => (await this.service()).receiveBudgetDays(userId, days, now)); }
+  async spending(userId: string) { return capture(async () => (await this.service()).spending(userId)); }
+  async budgetStanding(userId: string) { return capture(async () => (await this.service()).budgetStanding(userId)); }
+  async hideBudgetSplit(userId: string) { return capture(async () => (await this.service()).hideBudgetSplit(userId)); }
+  async setMyBudget(userId: string, raw: unknown, now: number) { return capture(async () => (await this.service()).setMyBudget(userId, raw, now)); }
   /** Account deletion: see GroupService.purgeUser. Wipes the object entirely if nobody is left. */
   async purgeUser(userId: string) {
     return capture(async () => {

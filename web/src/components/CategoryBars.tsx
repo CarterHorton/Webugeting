@@ -13,13 +13,18 @@ export function CategoryBars({
   custom = [],
   showAmounts = true,
   caption,
+  labelFor = (id) => categoryLabel(id, custom),
+  emptyText = "No earnings logged yet.",
 }: {
   data: readonly CategoryTotal[];
   custom?: readonly Category[];
   showAmounts?: boolean;
   caption?: string;
+  /** Defaults to hustle (earnings) category names. */
+  labelFor?: (categoryId: string) => string;
+  emptyText?: string;
 }) {
-  if (data.length === 0) return <p className="muted">No earnings logged yet.</p>;
+  if (data.length === 0) return <p className="muted">{emptyText}</p>;
   const total = data.reduce((s, d) => s + d.totalCents, 0);
   const max = Math.max(...data.map((d) => d.totalCents));
   return (
@@ -27,7 +32,7 @@ export function CategoryBars({
       {caption && <figcaption className="muted">{caption}</figcaption>}
       <ul>
         {data.map((d) => {
-          const label = categoryLabel(d.categoryId, custom);
+          const label = labelFor(d.categoryId);
           const pct = percentOf(d.totalCents, total);
           return (
             <li key={d.categoryId} title={`${label}: ${formatCents(d.totalCents)} (${pct}%)`}>
