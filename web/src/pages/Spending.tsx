@@ -17,7 +17,8 @@ import { isEntryDateLocked } from "../../../shared/time";
 import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { CategoryBars } from "../components/CategoryBars";
-import { categoriesByRecentUse, monthlyOverview, monthRange, type MonthlyOverview as Overview } from "../lib/budget";
+import { monthlyOverview, monthRange, type MonthlyOverview as Overview } from "../../../shared/overview";
+import { categoriesByRecentUse } from "../lib/budget";
 import { localToday, percentOf } from "../lib/stats";
 
 export interface Setup {
