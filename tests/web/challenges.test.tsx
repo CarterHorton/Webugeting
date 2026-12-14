@@ -27,7 +27,7 @@ const winter: GroupDetail = {
 const noTakeout: GroupDetail = {
   ...winter, id: "g3", type: "budget", name: "No-Takeout Month", inviteCode: undefined,
   budgetRules: { whatCounts: "non-essentials", categoryIds: [], mode: "shared", period: "month", amountCents: 30_000 },
-  budgetView: { budgets: { u1: 30_000 }, budgetsLocked: true, rulesLocked: false },
+  budgetView: { budgets: { u1: 30_000 }, budgetsLocked: true, rulesLocked: false, subcategories: [] },
 };
 
 const ownBudgets: GroupDetail = {
@@ -54,6 +54,10 @@ function fakeServer(extra: GroupDetail[] = [], social: Record<string, unknown> =
       if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [], ...social });
       if (url === "/api/invites/code-4") return reply({ ...ownBudgets, description: "" });
       if (url === "/api/me/group-invites/g4" && init?.method === "GET") return reply({ ...ownBudgets, description: "" });
+      if (url === "/api/groups/g3/subcategories") {
+        posted.push(JSON.parse(String(init?.body)));
+        return reply({ id: "g-boba", label: "Boba", parentId: "coffee" }, 201);
+      }
       if (url === "/api/invites/code-4/join" || url === "/api/me/group-invites/g4/accept") {
         posted.push(JSON.parse(String(init?.body)));
         return reply(ownBudgets);
@@ -226,5 +230,20 @@ describe("joining a budget challenge", () => {
     fireEvent.click(screen.getByRole("button", { name: "Join with this budget" }));
     expect(await screen.findByRole("heading", { level: 1, name: /Own Budgets/ })).toBeTruthy();
     expect(posted).toEqual([{ budgetCents: 4_550 }]);
+  });
+});
+
+describe("a budget challenge's members tab", () => {
+  it("lets the owner add spending subcategories instead of hustle categories and scoring", async () => {
+    const { posted } = fakeServer([noTakeout]);
+    renderAt("/groups/g3?tab=members");
+    expect(await screen.findByRole("heading", { name: "Spending subcategories" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Group categories" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Track expenses/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText("New subcategory"), { target: { value: "Boba" } });
+    fireEvent.change(screen.getByLabelText("Under"), { target: { value: "coffee" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add subcategory" }));
+    expect(await screen.findByText(/Boba/, { selector: "li" })).toBeTruthy();
+    expect(posted).toEqual([{ label: "Boba", parentId: "coffee" }]);
   });
 });

@@ -259,6 +259,15 @@ export class GroupService {
     return this.summary(now);
   }
 
+  /** Owner-only. A subcategory under a base category; see shared/budget-group.ts for the counting rules. */
+  async addBudgetSubcategory(userId: string, raw: { label?: unknown; parentId?: unknown; counts?: unknown }, now: number) {
+    const { meta } = await this.requireMember(userId);
+    if (!meta.budget) throw badRequest("Only budget challenges have spending subcategories");
+    if (meta.ownerId !== userId) throw forbidden("Only the group owner can add subcategories");
+    if (groupStatus(meta, now) === "archived") throw badRequest("This challenge has ended");
+    return this.budget.addSubcategory(meta, raw);
+  }
+
   /** A member's own budget, in personal mode, until the challenge starts. */
   async setMyBudget(userId: string, raw: unknown, now: number): Promise<void> {
     const { meta } = await this.requireMember(userId);

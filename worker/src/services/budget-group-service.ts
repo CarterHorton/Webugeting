@@ -2,7 +2,9 @@ import {
   applyBudgetRulesPatch,
   BUDGETS_LOCKED,
   validateBudgetAmount,
+  validateGroupSubcategory,
   type BudgetRules,
+  type GroupSubcategory,
   type NewBudgetRules,
 } from "../../../shared/budget-group";
 import { toIsoDate } from "../../../shared/time";
@@ -18,6 +20,7 @@ import type { GroupMeta } from "./group-service";
  * Storage keys (ids and dates only):
  * - `meta.budget`, `meta.budgetDataAt`  the rules, and when the first spending data arrived (in the group's meta record)
  * - `budgets`                           personal mode: userId → that member's budget amount in cents
+ * - `subcats`                           group subcategories (one list)
  */
 export class BudgetGroupService {
   constructor(private readonly store: EncryptedStore) {}
@@ -40,7 +43,21 @@ export class BudgetGroupService {
       const amount = rules.mode === "shared" ? rules.amountCents : personal[m.userId];
       if (typeof amount === "number") budgets[m.userId] = amount;
     }
-    return { budgets, budgetsLocked: budgetsLocked(meta, now), rulesLocked: rulesLocked(meta) };
+    return { budgets, budgetsLocked: budgetsLocked(meta, now), rulesLocked: rulesLocked(meta), subcategories: await this.subcategories() };
+  }
+
+  async subcategories(): Promise<GroupSubcategory[]> {
+    return (await this.store.get<GroupSubcategory[]>("subcats")) ?? [];
+  }
+
+  /** Owner-only (checked by the caller), at any time while the challenge runs. */
+  async addSubcategory(meta: GroupMeta, raw: { label?: unknown; parentId?: unknown; counts?: unknown }): Promise<GroupSubcategory> {
+    if (!meta.budget) throw badRequest("Only budget challenges have spending subcategories");
+    const existing = await this.subcategories();
+    const v = validateGroupSubcategory(raw, existing, meta.budget, { rulesLocked: rulesLocked(meta) });
+    if (!v.ok) throw badRequest(v.error);
+    await this.store.put("subcats", [...existing, v.value]);
+    return v.value;
   }
 
   /**

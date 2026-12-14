@@ -1,4 +1,5 @@
 import type { BudgetPeriod } from "./budget";
+import { slugifyCategory } from "./categories";
 import { formatCents, validateAmountCents } from "./money";
 import { err, ok, type Result } from "./result";
 import {
@@ -140,4 +141,52 @@ export function applyBudgetRulesPatch(
   };
   const v = validateBudgetRules(merged);
   return v.ok ? ok(v.value.rules) : v;
+}
+
+/**
+ * A subcategory the owner of a budget challenge made under a base category (§3). Members who
+ * pick it still store the base category; only this group sees the subcategory.
+ */
+export interface GroupSubcategory {
+  id: string;
+  label: string;
+  parentId: SpendingCategoryId;
+  /** Set only when it counts differently from its parent; otherwise it follows the parent. */
+  counts?: boolean;
+}
+
+export const MAX_GROUP_SUBCATEGORIES = 30;
+export const GROUP_SUBCATEGORY_ID_RE = /^g-[a-z0-9-]{1,40}$/;
+
+export function subcategoryCounts(sub: Pick<GroupSubcategory, "parentId" | "counts">, rules: Pick<BudgetRules, "whatCounts" | "categoryIds">): boolean {
+  return sub.counts ?? countingIds(rules).includes(sub.parentId);
+}
+
+/**
+ * A new group subcategory. It inherits its parent's setting; a different setting is allowed
+ * only before the group's first spending data (`rulesLocked`), after which a requested
+ * difference is refused. Asking for the parent's own setting is never an override.
+ */
+export function validateGroupSubcategory(
+  raw: { label?: unknown; parentId?: unknown; counts?: unknown },
+  existing: readonly GroupSubcategory[],
+  rules: Pick<BudgetRules, "whatCounts" | "categoryIds">,
+  locks: { rulesLocked: boolean },
+): Result<GroupSubcategory> {
+  if (!isSpendingCategoryId(raw.parentId)) return err("Unknown category");
+  const parentId = raw.parentId;
+  const label = typeof raw.label === "string" ? raw.label.trim().replace(/\s+/g, " ") : "";
+  if (label.length < 2 || label.length > 32) return err("Subcategory name must be 2-32 characters");
+  if (!/^[A-Za-z0-9 &'\-/]+$/.test(label)) return err("Subcategory name may use letters, numbers, spaces and & ' - /");
+  const id = `g-${slugifyCategory(label)}`.slice(0, 42);
+  if (!GROUP_SUBCATEGORY_ID_RE.test(id)) return err("Subcategory name needs a letter or number");
+  if (existing.some((s) => s.id === id || s.label.toLowerCase() === label.toLowerCase())) return err("That subcategory already exists");
+  if (existing.length >= MAX_GROUP_SUBCATEGORIES) return err(`A challenge can have at most ${MAX_GROUP_SUBCATEGORIES} subcategories`);
+  const inherited = countingIds(rules).includes(parentId);
+  const differs = typeof raw.counts === "boolean" && raw.counts !== inherited;
+  if (differs && locks.rulesLocked) {
+    // Requested after the lock: refused only when it asks to differ from the parent.
+    return err("A subcategory can only count differently from its category before any spending is logged");
+  }
+  return ok({ id, label, parentId, ...(differs ? { counts: raw.counts as boolean } : {}) });
 }

@@ -340,6 +340,9 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
     return capture(async () => (await this.service()).joinByFriendInvite(u, inviterId, now, budgetCents));
   }
   async updateBudgetRules(userId: string, raw: unknown, now: number) { return capture(async () => (await this.service()).updateBudgetRules(userId, raw, now)); }
+  async addBudgetSubcategory(userId: string, raw: { label?: unknown; parentId?: unknown; counts?: unknown }, now: number) {
+    return capture(async () => (await this.service()).addBudgetSubcategory(userId, raw, now));
+  }
   async setMyBudget(userId: string, raw: unknown, now: number) { return capture(async () => (await this.service()).setMyBudget(userId, raw, now)); }
   /** Account deletion: see GroupService.purgeUser. Wipes the object entirely if nobody is left. */
   async purgeUser(userId: string) {

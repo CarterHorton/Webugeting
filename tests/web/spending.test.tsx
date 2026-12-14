@@ -64,6 +64,30 @@ describe("SpendingForm", () => {
   });
 });
 
+describe("SpendingForm with budget challenges", () => {
+  const groupSubs = [{ groupId: "g-budget-0001", groupName: "No-Takeout Month", sub: { id: "g-boba", label: "Boba", parentId: "coffee" as const } }];
+
+  it("offers a challenge's subcategories under their category and sends the base category with it", async () => {
+    const saved = entry({ id: "new", categoryId: "coffee", amountCents: 650 });
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(saved), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onSaved = vi.fn();
+    render(<SpendingForm recent={[]} subcategories={[]} groupSubcategories={groupSubs} onSaved={onSaved} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dining & takeout" }));
+    expect(screen.queryByLabelText(/Subcategory/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "6.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Coffee & snacks" }));
+    fireEvent.change(screen.getByLabelText(/Subcategory/), { target: { value: "g:g-budget-0001:g-boba" } });
+    expect(screen.getByRole("option", { name: "Boba (No-Takeout Month)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Log spending" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(body).toMatchObject({ amountCents: 650, categoryId: "coffee", groupSubcategory: { groupId: "g-budget-0001", id: "g-boba" } });
+    expect(body.subcategoryId).toBeUndefined();
+  });
+});
+
 describe("CheckInButton", () => {
   it("checks in today with one tap", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ date: "2026-12-14", createdAt: 1 }), { status: 201 }));

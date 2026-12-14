@@ -852,6 +852,16 @@ router.on("PATCH", "/api/groups/:id/budget", async (ctx, params) => {
   return json(await unwrap(groupObj(ctx.env, requireId(params, "id")).updateBudgetRules(s.userId, body, ctx.now)));
 });
 
+/** Budget challenges: the owner adds a spending subcategory (members' entries still store the base category). */
+router.on("POST", "/api/groups/:id/subcategories", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const sub = await unwrap(
+    groupObj(ctx.env, requireId(params, "id")).addBudgetSubcategory(s.userId, { label: body.label, parentId: body.parentId, counts: body.counts }, ctx.now),
+  );
+  return json(sub, { status: 201 });
+});
+
 /** Budget challenges with personal budgets: your own budget, until the challenge starts. */
 router.on("PUT", "/api/groups/:id/my-budget", async (ctx, params) => {
   const s = await requireSession(ctx);

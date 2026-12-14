@@ -17,7 +17,21 @@ export interface SpendingInput {
   note: string;
   /** "Share this": only decides whether the entry's details appear in a group feed. */
   shared: boolean;
+  /**
+   * A budget challenge's own subcategory (shared/budget-group.ts). Only that group ever sees it
+   * (and only if it still exists there under this base category); everywhere else the entry is
+   * just its base category.
+   */
+  groupSubcategory?: GroupSubcategoryRef;
 }
+
+export interface GroupSubcategoryRef {
+  groupId: string;
+  id: string;
+}
+
+const GROUP_ID_RE = /^[A-Za-z0-9_-]{10,64}$/;
+const GROUP_SUB_ID_RE = /^g-[a-z0-9-]{1,40}$/;
 
 export interface SpendingEntry extends SpendingInput {
   id: string;
@@ -55,9 +69,25 @@ export function validateSpendingDetails(raw: unknown, subcategories: readonly Pe
     if (!sub || sub.parentId !== categoryId) return err("Unknown subcategory");
     subcategoryId = sub.id;
   }
+  let groupSubcategory: GroupSubcategoryRef | undefined;
+  if (r.groupSubcategory !== undefined && r.groupSubcategory !== null) {
+    if (subcategoryId) return err("Choose one subcategory");
+    const g = r.groupSubcategory as Record<string, unknown>;
+    if (typeof g !== "object" || typeof g.groupId !== "string" || typeof g.id !== "string" || !GROUP_ID_RE.test(g.groupId) || !GROUP_SUB_ID_RE.test(g.id)) {
+      return err("Unknown subcategory");
+    }
+    groupSubcategory = { groupId: g.groupId, id: g.id };
+  }
   const note = typeof r.note === "string" ? r.note.trim() : "";
   if (note.length > NOTE_MAX) return err(`Notes are limited to ${NOTE_MAX} characters`);
-  return ok({ amountCents: amount.value, categoryId, ...(subcategoryId ? { subcategoryId } : {}), note, shared: r.shared === true });
+  return ok({
+    amountCents: amount.value,
+    categoryId,
+    ...(subcategoryId ? { subcategoryId } : {}),
+    note,
+    shared: r.shared === true,
+    ...(groupSubcategory ? { groupSubcategory } : {}),
+  });
 }
 
 /** "No counted spending today": one per date per user, covering every challenge. */

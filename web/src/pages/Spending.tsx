@@ -3,7 +3,8 @@ import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import type { CheckIn, SpendingEntry } from "../../../shared/spending";
 import { isIncomeEntry } from "../../../shared/income";
 import type { RecurringRule } from "../../../shared/recurring";
-import type { PrivateEntry } from "../../../shared/types";
+import type { GroupSubcategory } from "../../../shared/budget-group";
+import type { GroupDetail, GroupSummary, PrivateEntry } from "../../../shared/types";
 import {
   countsAsEssential,
   SPENDING_CATEGORIES,
@@ -34,6 +35,7 @@ export function Spending() {
   const [earnings, setEarnings] = useState<PrivateEntry[]>([]);
   const [setup, setSetup] = useState<Setup>({ subcategories: [], essentials: {}, rules: [] });
   const [loadError, setLoadError] = useState("");
+  const [groupSubs, setGroupSubs] = useState<GroupSubcategoryChoice[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -55,6 +57,11 @@ export function Spending() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    // Optional: logging works without them.
+    loadGroupSubcategories().then(setGroupSubs, () => setGroupSubs([]));
+  }, []);
 
   const thisMonth = entries.filter((e) => e.date >= month.startDate && e.date < month.endDate);
   const income = earnings.filter((e) => isIncomeEntry(e) && e.date >= month.startDate && e.date < month.endDate);
@@ -81,14 +88,17 @@ export function Spending() {
     }
   }
 
-  const subLabel = (id?: string) => setup.subcategories.find((s) => s.id === id)?.label;
+  const subLabel = (e: SpendingEntry) =>
+    e.groupSubcategory
+      ? groupSubs.find((g) => g.groupId === e.groupSubcategory?.groupId && g.sub.id === e.groupSubcategory.id)?.sub.label
+      : setup.subcategories.find((s) => s.id === e.subcategoryId)?.label;
 
   return (
     <>
       <h1>Spending</h1>
       {loadError && <p className="error">{loadError}</p>}
       <div className="grid">
-        <SpendingForm recent={entries} subcategories={setup.subcategories} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
+        <SpendingForm recent={entries} subcategories={setup.subcategories} groupSubcategories={groupSubs} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
         <IncomeForm onSaved={(e) => setEarnings((prev) => [e, ...prev])} />
         <section className="card">
           <h2>Nothing to log?</h2>
@@ -120,7 +130,7 @@ export function Spending() {
                   <td>{e.date}</td>
                   <td>
                     {spendingCategoryLabel(e.categoryId)}
-                    {subLabel(e.subcategoryId) && <span className="muted small"> · {subLabel(e.subcategoryId)}</span>}
+                    {subLabel(e) && <span className="muted small"> · {subLabel(e)}</span>}
                     {e.recurringRuleId && <span className="muted small"> (repeating)</span>}
                   </td>
                   <td>{e.note}</td>
@@ -216,10 +226,13 @@ export function MonthlyOverview({ overview }: { overview: Overview }) {
 export function SpendingForm({
   recent,
   subcategories,
+  groupSubcategories = [],
   onSaved,
 }: {
   recent: readonly SpendingEntry[];
   subcategories: readonly PersonalSubcategory[];
+  /** Subcategories from the user's active budget challenges (only that challenge sees the choice). */
+  groupSubcategories?: readonly GroupSubcategoryChoice[];
   onSaved: (e: SpendingEntry) => void;
 }) {
   const today = localToday();
@@ -235,6 +248,7 @@ export function SpendingForm({
   const order = categoriesByRecentUse(recent);
   const last = categoryId ? recent.find((e) => e.categoryId === categoryId && !e.recurringRuleId) : undefined;
   const subs = subcategories.filter((s) => s.parentId === categoryId);
+  const groupSubs = groupSubcategories.filter((g) => g.sub.parentId === categoryId);
 
   function pick(id: SpendingCategoryId) {
     setCategoryId(id);
@@ -244,7 +258,7 @@ export function SpendingForm({
   function sameAsLast() {
     if (!last) return;
     setAmount((last.amountCents / 100).toFixed(2));
-    setSubcategoryId(last.subcategoryId ?? "");
+    setSubcategoryId(last.subcategoryId ?? (last.groupSubcategory ? `g:${last.groupSubcategory.groupId}:${last.groupSubcategory.id}` : ""));
     setNote(last.note);
   }
 
@@ -254,7 +268,7 @@ export function SpendingForm({
     setMessage(null);
     try {
       const saved = await api<SpendingEntry>("/me/spending/entries", {
-        body: { amountCents: parsed.value, categoryId, subcategoryId: subcategoryId || undefined, date, note, shared },
+        body: { amountCents: parsed.value, categoryId, ...subcategoryBody(subcategoryId), date, note, shared },
       });
       onSaved(saved);
       setAmount("");
@@ -292,14 +306,25 @@ export function SpendingForm({
             Same as last time ({formatCents(last.amountCents)})
           </button>
         )}
-        {subs.length > 0 && (
+        {(subs.length > 0 || groupSubs.length > 0) && (
           <label>
-            Subcategory <span className="muted small">(private)</span>
+            Subcategory
             <select value={subcategoryId} onChange={(e) => setSubcategoryId(e.target.value)}>
               <option value="">None</option>
-              {subs.map((s) => (
-                <option key={s.id} value={s.id}>{s.label}</option>
-              ))}
+              {subs.length > 0 && (
+                <optgroup label="Yours (private)">
+                  {subs.map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </optgroup>
+              )}
+              {groupSubs.length > 0 && (
+                <optgroup label="Your challenges'">
+                  {groupSubs.map((g) => (
+                    <option key={`${g.groupId}:${g.sub.id}`} value={`g:${g.groupId}:${g.sub.id}`}>{g.sub.label} ({g.groupName})</option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </label>
         )}
@@ -322,6 +347,28 @@ export function SpendingForm({
       </form>
     </section>
   );
+}
+
+/** A budget challenge's subcategory, offered when logging spending. */
+export interface GroupSubcategoryChoice {
+  groupId: string;
+  groupName: string;
+  sub: GroupSubcategory;
+}
+
+/** The select's value is a personal subcategory id, or "g:<groupId>:<subId>" for a challenge's. */
+function subcategoryBody(value: string): { subcategoryId?: string; groupSubcategory?: { groupId: string; id: string } } {
+  if (!value) return {};
+  if (!value.startsWith("g:")) return { subcategoryId: value };
+  const [, groupId = "", id = ""] = value.split(":");
+  return { groupSubcategory: { groupId, id } };
+}
+
+/** Subcategories of the user's active budget challenges, for the logging form. */
+async function loadGroupSubcategories(): Promise<GroupSubcategoryChoice[]> {
+  const groups = (await api<GroupSummary[]>("/groups")).filter((g) => g.type === "budget" && g.status !== "archived");
+  const details = await Promise.all(groups.map((g) => api<GroupDetail>(`/groups/${g.id}`)));
+  return details.flatMap((d) => (d.budgetView?.subcategories ?? []).map((sub) => ({ groupId: d.id, groupName: d.name, sub })));
 }
 
 /** Private "Job / other income": only for your own overview, never shared with a challenge. */

@@ -1,4 +1,4 @@
-import type { BudgetRules } from "./budget-group";
+import type { BudgetRules, GroupSubcategory } from "./budget-group";
 import type { ChallengeType } from "./challenge";
 import type { Appearance } from "./appearance";
 import type { HustleProfile, HustleSuggestion, OnboardingStep } from "./onboarding";
@@ -88,6 +88,8 @@ export interface BudgetGroupView {
   budgetsLocked: boolean;
   /** What counts and subcategory settings are fixed: the group's first spending data arrived. */
   rulesLocked: boolean;
+  /** The owner's subcategories. Members' personal subcategories never appear in a group. */
+  subcategories: GroupSubcategory[];
 }
 
 export interface GroupDetail extends GroupSummary {

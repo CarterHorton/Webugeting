@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { budgetRulesSentence, countingIds, validateBudgetRules } from "../../shared/budget-group";
+import {
+  budgetRulesSentence,
+  countingIds,
+  subcategoryCounts,
+  validateBudgetRules,
+  validateGroupSubcategory,
+  type BudgetRules,
+  type GroupSubcategory,
+} from "../../shared/budget-group";
+import { validateSpendingDetails } from "../../shared/spending";
 import { NON_ESSENTIAL_IDS } from "../../shared/spending-categories";
 import { validateGroupInput } from "../../shared/validation";
 
@@ -89,5 +98,59 @@ describe("the review sentence", () => {
     expect(sentence({ mode: "personal", whatCounts: "custom", categoryIds: ["dining", "coffee", "shopping"] })).toBe(
       "Everyone sets their own monthly budget for Dining & takeout, Coffee & snacks and Shopping; ranked by % left.",
     );
+  });
+});
+
+describe("group subcategories", () => {
+  const rules: BudgetRules = { whatCounts: "non-essentials", categoryIds: [], mode: "shared", period: "month", amountCents: 30_000 };
+  const open = { rulesLocked: false };
+  const locked = { rulesLocked: true };
+  const add = (raw: Record<string, unknown>, existing: GroupSubcategory[] = [], locks = open) => validateGroupSubcategory(raw, existing, rules, locks);
+
+  it("inherits its parent's setting unless told otherwise", () => {
+    const boba = add({ label: "Boba", parentId: "coffee" });
+    expect(boba).toEqual({ ok: true, value: { id: "g-boba", label: "Boba", parentId: "coffee" } });
+    if (!boba.ok) return;
+    expect(subcategoryCounts(boba.value, rules)).toBe(true);
+    const gym = add({ label: "Gym", parentId: "healthcare" });
+    expect(gym.ok && subcategoryCounts(gym.value, rules)).toBe(false);
+  });
+
+  it("may count differently from its parent only before the first spending", () => {
+    const gym = add({ label: "Gym", parentId: "healthcare", counts: true });
+    expect(gym).toEqual({ ok: true, value: { id: "g-gym", label: "Gym", parentId: "healthcare", counts: true } });
+    expect(gym.ok && subcategoryCounts(gym.value, rules)).toBe(true);
+    expect(add({ label: "Gym", parentId: "healthcare", counts: true }, [], locked)).toEqual({
+      ok: false,
+      error: "A subcategory can only count differently from its category before any spending is logged",
+    });
+    // Afterwards new subcategories still work; they take the parent's setting.
+    const later = add({ label: "Pharmacy", parentId: "healthcare", counts: false }, [], locked);
+    expect(later).toEqual({ ok: true, value: { id: "g-pharmacy", label: "Pharmacy", parentId: "healthcare" } });
+  });
+
+  it("needs a known parent and a fresh name, up to 30 per group", () => {
+    expect(add({ label: "Boba", parentId: "tea" })).toEqual({ ok: false, error: "Unknown category" });
+    const boba = { id: "g-boba", label: "Boba", parentId: "coffee" } as const;
+    expect(add({ label: "boba", parentId: "dining" }, [boba])).toEqual({ ok: false, error: "That subcategory already exists" });
+    const many = Array.from({ length: 30 }, (_, i) => ({ id: `g-s${i}`, label: `S${i}`, parentId: "coffee" as const }));
+    expect(add({ label: "One more", parentId: "coffee" }, many)).toEqual({ ok: false, error: "A challenge can have at most 30 subcategories" });
+  });
+});
+
+describe("logging with a group subcategory", () => {
+  it("stores the base category and remembers which group's subcategory was picked", () => {
+    const v = validateSpendingDetails({ amountCents: 650, categoryId: "coffee", groupSubcategory: { groupId: "g-budget-0001", id: "g-boba" } }, []);
+    expect(v).toEqual({
+      ok: true,
+      value: { amountCents: 650, categoryId: "coffee", note: "", shared: false, groupSubcategory: { groupId: "g-budget-0001", id: "g-boba" } },
+    });
+  });
+
+  it("takes one subcategory at most, with well-formed ids", () => {
+    const personal = [{ id: "p-gym", label: "Gym", parentId: "healthcare" as const }];
+    const both = { amountCents: 650, categoryId: "healthcare", subcategoryId: "p-gym", groupSubcategory: { groupId: "g-budget-0001", id: "g-gym" } };
+    expect(validateSpendingDetails(both, personal)).toEqual({ ok: false, error: "Choose one subcategory" });
+    expect(validateSpendingDetails({ amountCents: 650, categoryId: "coffee", groupSubcategory: { groupId: "x", id: "boba" } }, []).ok).toBe(false);
   });
 });

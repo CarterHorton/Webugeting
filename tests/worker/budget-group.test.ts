@@ -136,3 +136,20 @@ describe("changing the rules", () => {
     expect((await g.detail(alice.userId, created)).budgetView?.rulesLocked).toBe(false);
   });
 });
+
+describe("group subcategories", () => {
+  it("lets only the owner add them, and shows them to members", async () => {
+    const g = await budgetGroup();
+    await g.join(bob, "invite-budget", created);
+    await expectAppError(g.addBudgetSubcategory(bob.userId, { label: "Boba", parentId: "coffee" }, created), 403);
+    expect(await g.addBudgetSubcategory(alice.userId, { label: "Boba", parentId: "coffee" }, created)).toEqual({ id: "g-boba", label: "Boba", parentId: "coffee" });
+    expect(await g.addBudgetSubcategory(alice.userId, { label: "Gym", parentId: "healthcare", counts: true }, created)).toMatchObject({ counts: true });
+    expect((await g.detail(bob.userId, created)).budgetView?.subcategories.map((s) => s.label)).toEqual(["Boba", "Gym"]);
+  });
+
+  it("has none in hustle challenges", async () => {
+    const g = new GroupService((await makeStore()).store);
+    await g.create({ id: "g1", type: "hustle", name: "Winter Hustle", description: "", startDate: "2026-12-01", endDate: "2026-12-22", inviteCode: "invite-1", owner: alice, now: created });
+    await expectAppError(g.addBudgetSubcategory(alice.userId, { label: "Boba", parentId: "coffee" }, created), 400);
+  });
+});

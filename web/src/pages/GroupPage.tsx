@@ -3,7 +3,9 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { categoryLabel, type Category } from "../../../shared/categories";
 import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { formatCents } from "../../../shared/money";
+import { countingIds, subcategoryCounts, type GroupSubcategory } from "../../../shared/budget-group";
 import { CHALLENGE_TYPE_LABEL } from "../../../shared/challenge";
+import { SPENDING_CATEGORIES, spendingCategoryLabel, type SpendingCategoryId } from "../../../shared/spending-categories";
 import type { GroupDetail, GroupEntry, GroupSummary } from "../../../shared/types";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
@@ -251,7 +253,7 @@ function MembersTab({
           </>
         )}
         {group.status !== "archived" && <InviteFriend group={group} />}
-        {isOwner && group.status !== "archived" && (
+        {isOwner && group.type === "hustle" && group.status !== "archived" && (
           <>
             <h3>Scoring</h3>
             <label className="check">
@@ -266,6 +268,9 @@ function MembersTab({
         </p>
         {msg && <p className="error">{msg}</p>}
       </section>
+      {group.type === "budget" ? (
+        <BudgetSubcategories group={group} setGroup={setGroup} isOwner={isOwner} />
+      ) : (
       <section className="card">
         <h2>Group categories</h2>
         {group.customCategories.length === 0 ? (
@@ -280,7 +285,81 @@ function MembersTab({
           </form>
         )}
       </section>
+      )}
     </div>
+  );
+}
+
+/** A budget challenge's subcategories: everyone sees them; the owner adds them (shared/budget-group.ts). */
+function BudgetSubcategories({ group, setGroup, isOwner }: { group: GroupDetail; setGroup: (g: GroupDetail) => void; isOwner: boolean }) {
+  const view = group.budgetView;
+  const rules = group.budgetRules;
+  const [label, setLabel] = useState("");
+  const [parentId, setParentId] = useState<SpendingCategoryId>("coffee");
+  /** null: follows its category. */
+  const [counts, setCounts] = useState<boolean | null>(null);
+  const [msg, setMsg] = useState("");
+  if (!view || !rules) return null;
+  const inherited = countingIds(rules).includes(parentId);
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (!view) return;
+    try {
+      const sub = await api<GroupSubcategory>(`/groups/${group.id}/subcategories`, { body: { label, parentId, ...(counts === null ? {} : { counts }) } });
+      setGroup({ ...group, budgetView: { ...view, subcategories: [...view.subcategories, sub] } });
+      setLabel("");
+      setCounts(null);
+      setMsg("");
+    } catch (err) {
+      setMsg(errorText(err));
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Spending subcategories</h2>
+      {view.subcategories.length === 0 ? (
+        <p className="muted">None yet. Members log under the standard spending categories.</p>
+      ) : (
+        <ul className="list">
+          {view.subcategories.map((sub) => (
+            <li key={sub.id}>
+              {sub.label} <span className="muted small">under {spendingCategoryLabel(sub.parentId)} · {subcategoryCounts(sub, rules) ? "counts" : "doesn't count"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {isOwner && group.status !== "archived" && (
+        <form onSubmit={add} className="stack">
+          <div className="row">
+            <label className="grow">
+              New subcategory
+              <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Boba" maxLength={32} />
+            </label>
+            <label>
+              Under
+              <select value={parentId} onChange={(e) => { setParentId(e.target.value as SpendingCategoryId); setCounts(null); }}>
+                {SPENDING_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </label>
+          </div>
+          {!view.rulesLocked && (
+            <label className="check">
+              <input type="checkbox" checked={counts ?? inherited} onChange={(e) => setCounts(e.target.checked === inherited ? null : e.target.checked)} />
+              Counts toward the score
+            </label>
+          )}
+          <p className="muted small">
+            {view.rulesLocked
+              ? "New subcategories count the same as their category (spending has been logged)."
+              : "Members' entries still show the base category everywhere else. A different setting from its category is only possible before the first spending."}
+          </p>
+          <button type="submit" disabled={label.trim().length < 2}>Add subcategory</button>
+        </form>
+      )}
+      {msg && <p className="error">{msg}</p>}
+    </section>
   );
 }
 
