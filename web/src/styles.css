@@ -220,6 +220,10 @@ th { font-family: var(--font-mono); font-size: 0.72rem; text-transform: uppercas
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.me { background: var(--me-row); }
 
+/* Settings: who sees each profile item (one checkbox per audience). */
+.privacy-table thead th:not(:first-child), .privacy-table td { text-align: center; }
+.privacy-table tbody th { font-family: inherit; font-size: 0.9rem; text-transform: none; color: var(--text-primary); font-weight: 400; }
+
 /* Category bar list: name | bar | value. One hue, values always printed as text. */
 .bars { margin: 0; }
 .bars figcaption { margin-bottom: 0.5rem; font-size: 0.9rem; }

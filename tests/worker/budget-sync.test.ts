@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { BudgetRules } from "../../shared/budget-group";
 import { AppError } from "../../worker/src/errors";
-import { syncSpendingDays, type BudgetSyncPorts } from "../../worker/src/services/budget-sync";
+import { resendAfterSplitChange, syncSpendingDays, type BudgetSyncPorts } from "../../worker/src/services/budget-sync";
 import { GroupService } from "../../worker/src/services/group-service";
 import { UserService } from "../../worker/src/services/user-service";
 import { makeStore, type MemoryStorage } from "./helpers";
+import { UNSPLIT_KEY } from "../../shared/budget-group";
+import { PRIVACY_ITEMS } from "../../shared/privacy";
+import { liveBudgetBoards } from "../../web/src/lib/budget-board";
 
 const at = (iso: string) => Date.parse(iso);
 const alice = { userId: "u-alice", username: "alice" };
@@ -44,6 +47,8 @@ async function world() {
     target: (id) => (groups.get(id) as { svc: GroupService }).svc.budgetPushTarget(bob.userId, at),
     ledger: (range) => user.spending.ledger(range),
     push: async (id, days) => void (await (groups.get(id) as { svc: GroupService }).svc.receiveBudgetDays(bob.userId, days, at)),
+    splitByCategory: async () => (await user.getMe()).privacy.showSpendingTotals.members,
+    hideSplit: (id) => (groups.get(id) as { svc: GroupService }).svc.hideBudgetSplit(bob.userId),
   });
 
   let n = 0;
@@ -180,5 +185,61 @@ describe("sending spending to budget challenges", () => {
     const late = await w.group("g-nonessential", "budget");
     await syncSpendingDays(w.ports(), ["2026-12-09", "2026-12-10"], ["g-nonessential"]);
     expect((await late.spending(alice.userId)).days).toMatchObject([{ date: "2026-12-09", cents: { dining: 800 } }]);
+  });
+});
+
+describe("spending totals per category and the group audience (§9)", () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeEach(async () => {
+    w = await world();
+  });
+  const hideSplit = () => w.user.updateProfile({ privacy: { showSpendingTotals: { members: false } } });
+  const showSplit = () => w.user.updateProfile({ privacy: { showSpendingTotals: { members: true } } });
+
+  it("sends a group only the counting total when the member hides the split", async () => {
+    const a = await w.group("g-nonessential", "budget");
+    await hideSplit();
+    await w.log({ amountCents: 500, categoryId: "coffee", date: "2026-12-09" });
+    await w.log({ amountCents: 1_000, categoryId: "dining", date: "2026-12-09" });
+    expect((await a.spending(alice.userId)).days).toEqual([
+      { userId: bob.userId, date: "2026-12-09", cents: { [UNSPLIT_KEY]: 1_500 }, logged: true, checkIn: false },
+    ]);
+    const seen = await w.everythingIn("g-nonessential");
+    for (const word of ["coffee", "dining"]) expect(seen).not.toContain(word);
+  });
+
+  it("removes the split a group already has when hidden, even in published weeks, and resends open days when shown again", async () => {
+    const a = await w.group("g-nonessential", "budget");
+    await w.log({ amountCents: 700, categoryId: "shopping", date: "2026-12-03" }, at("2026-12-03T12:00:00Z")); // week published Dec 6
+    await w.log({ amountCents: 300, categoryId: "coffee", date: "2026-12-09" });
+
+    await hideSplit();
+    await resendAfterSplitChange(w.ports(), now);
+    expect((await a.spending(alice.userId)).days.map((d) => [d.date, d.cents])).toEqual([
+      ["2026-12-03", { [UNSPLIT_KEY]: 700 }],
+      ["2026-12-09", { [UNSPLIT_KEY]: 300 }],
+    ]);
+
+    await showSplit();
+    await resendAfterSplitChange(w.ports(), now);
+    expect((await a.spending(alice.userId)).days.map((d) => [d.date, d.cents])).toEqual([
+      ["2026-12-03", { [UNSPLIT_KEY]: 700 }], // published: stays as it was
+      ["2026-12-09", { coffee: 300 }],
+    ]);
+  });
+
+  it("can't hide the always-visible minimum: fellow members still see the budget, $ spent and % used", async () => {
+    const a = await w.group("g-nonessential", "budget");
+    await w.user.updateProfile({
+      privacy: Object.fromEntries(PRIVACY_ITEMS.map((k) => [k, { members: false, friends: false, public: false }])),
+    });
+    await w.log({ amountCents: 2_500, categoryId: "shopping", date: "2026-12-09" });
+    const detail = await a.detail(alice.userId, now);
+    expect(detail.budgetView?.budgets[bob.userId]).toBe(30_000);
+    const board = liveBudgetBoards(detail, await a.spending(alice.userId), "2026-12-09");
+    const row = board?.week.find((r) => r.userId === bob.userId);
+    // Week of Dec 6: Dec 6-8 unlogged (the $9.86 allowance each), Dec 9 $25.00 => $54.57 of $39.43.
+    expect(row).toMatchObject({ budgetCents: 3_943, spentCents: 5_457 });
+    expect(Math.round(row?.pctLeft ?? 0)).toBe(-38);
   });
 });

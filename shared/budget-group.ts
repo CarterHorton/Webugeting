@@ -214,7 +214,11 @@ export interface SharedSpend {
  */
 export interface GroupSpendingDay {
   date: string;
-  /** Counting spending, per base category id or this group's subcategory id ("g-…"). */
+  /**
+   * Counting spending, per base category id or this group's subcategory id ("g-…"). When the
+   * member hides their split from groups (privacy `showSpendingTotals.members`), only the
+   * day's counting total, under UNSPLIT_KEY.
+   */
   cents: Record<string, number>;
   /** The member entered spending themselves (any category). Recurring entries never set this. */
   logged: boolean;
@@ -254,14 +258,25 @@ function groupSubFor(e: LedgerEntry, groupId: string, subs: ReadonlyMap<string, 
   return sub && sub.parentId === e.categoryId ? sub : undefined;
 }
 
+/** The key of a day's counting total when the member doesn't share the split by category. */
+export const UNSPLIT_KEY = "unsplit";
+
+/** A day with its per-category split replaced by the total (the always-visible minimum, §9). */
+export function withoutSplit<T extends Pick<GroupSpendingDay, "cents">>(day: T): T {
+  const total = Object.values(day.cents).reduce((a, b) => a + b, 0);
+  return { ...day, cents: total > 0 ? { [UNSPLIT_KEY]: total } : {} };
+}
+
 /**
  * The privacy filter: each of `dates` as `target`'s group may see it. A day with nothing in it
- * is still returned, so the group can drop what it stored for that day before.
+ * is still returned, so the group can drop what it stored for that day before. With `split`
+ * false (the member's privacy choice) the group gets each day's counting total, not per category.
  */
 export function groupSpendingDays(
   ledger: { entries: readonly LedgerEntry[]; checkIns: readonly { date: string }[] },
   target: Pick<BudgetPushTarget, "groupId" | "rules" | "subcategories">,
   dates: readonly string[],
+  split = true,
 ): GroupSpendingDay[] {
   const counting = new Set<string>(countingIds(target.rules));
   const subs = new Map(target.subcategories.map((s) => [s.id, s]));
@@ -287,7 +302,7 @@ export function groupSpendingDays(
         });
       }
     }
-    return day;
+    return split ? day : withoutSplit(day);
   });
 }
 
@@ -316,9 +331,10 @@ export function validateGroupSpendingDay(
   const keyCounts = (key: string) => counting.has(key) || (subs.has(key) && subcategoryCounts(subs.get(key) as GroupSubcategory, rules));
 
   if (!r.cents || typeof r.cents !== "object" || Array.isArray(r.cents)) return err("Invalid totals");
+  if (UNSPLIT_KEY in r.cents && Object.keys(r.cents).length > 1) return err("Invalid totals");
   const cents: Record<string, number> = {};
   for (const [key, value] of Object.entries(r.cents)) {
-    if (!keyCounts(key)) return err("Spending in a category this challenge doesn't count");
+    if (key !== UNSPLIT_KEY && !keyCounts(key)) return err("Spending in a category this challenge doesn't count");
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return err("Invalid totals");
     cents[key] = value;
   }

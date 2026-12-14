@@ -1,4 +1,5 @@
 import type { BudgetMember, BudgetSnapshot } from "../../../shared/budget";
+import type { BudgetStanding } from "../../../shared/privacy";
 import type { BudgetPushTarget, BudgetRules, NewBudgetRules } from "../../../shared/budget-group";
 import { validateCustomCategory, type Category } from "../../../shared/categories";
 import { challengeTypeOf, type ChallengeType } from "../../../shared/challenge";
@@ -282,6 +283,26 @@ export class GroupService {
     const { meta, me } = await this.requireMember(userId);
     if (groupStatus(meta, now) === "archived") return { stored: [] };
     return this.budget.receiveDays(meta, me, days, now);
+  }
+
+  /**
+   * A member's row on this budget challenge's latest published board (the final results once
+   * it has ended), for their profile; who may see it is decided there. Null before the first
+   * board, for hustle challenges and for non-members.
+   */
+  async budgetStanding(userId: string): Promise<BudgetStanding | null> {
+    const meta = await this.meta();
+    if (!meta.budget || !(await this.members()).some((m) => m.userId === userId)) return null;
+    const { weeks, final } = await this.budget.snapshots();
+    const board = final ?? weeks[0];
+    const row = board?.cumulative.find((r) => r.userId === userId);
+    if (!board || !row) return null;
+    return { groupId: meta.id, name: meta.name, rank: row.rank, memberCount: board.cumulative.length, pctLeft: row.pctLeft, weekEnd: board.weekEnd, final: board.final };
+  }
+
+  /** The member hid their spending split by category (privacy); also applies after they left. */
+  async hideBudgetSplit(userId: string): Promise<void> {
+    if ((await this.meta()).budget) await this.budget.hideSplit(userId);
   }
 
   /** Published budget boards, newest first, and the final results once the challenge has ended. */

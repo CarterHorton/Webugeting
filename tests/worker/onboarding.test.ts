@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_APPEARANCE } from "../../shared/appearance";
+import { EVERYONE, NOBODY } from "../../shared/privacy";
 import { AppError } from "../../worker/src/errors";
 import { UserService } from "../../worker/src/services/user-service";
 import { makeStore } from "./helpers";
@@ -59,7 +60,7 @@ describe("onboarding on the account", () => {
     await u.saveOnboardingStep("privacy", { preset: "show-hustle", emailOptIn: true });
     const me = await u.getMe();
     expect(me.appearance).toEqual({ theme: "dark", accent: "green", density: "compact", reduceMotion: true });
-    expect(me.privacy).toMatchObject({ showDisplayName: true, showSkills: true, showTotalEarnings: false });
+    expect(me.privacy).toMatchObject({ showDisplayName: EVERYONE, showSkills: EVERYONE, showTotalEarnings: NOBODY });
     expect(me.emailOptIn).toBe(true);
   });
 
@@ -84,6 +85,16 @@ describe("onboarding on the account", () => {
     expect((await u.getPublicProfile()).skills).toBeUndefined();
     await u.saveOnboardingStep("privacy", { preset: "custom", privacy: { showSkills: true } });
     expect((await u.getPublicProfile()).skills).toEqual(["Writing", "Calligraphy"]);
+  });
+
+  it("a privacy preset leaves the budget items as they were", async () => {
+    const { u } = await newUser();
+    await u.updateProfile({ privacy: { showSavingsRate: { friends: true }, showSpendingTotals: { members: false } } });
+    await u.saveOnboardingStep("privacy", { preset: "open-book" });
+    const me = await u.getMe();
+    expect(me.privacy.showBio).toEqual(EVERYONE);
+    expect(me.privacy.showSavingsRate).toEqual({ members: false, friends: true, public: false });
+    expect(me.privacy.showSpendingTotals).toEqual(NOBODY);
   });
 
   it("stores answers encrypted, like everything else", async () => {

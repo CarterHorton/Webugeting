@@ -331,7 +331,7 @@ check("cross-site onboarding write blocked", r.status === 403);
 r = await o("/me/onboarding/appearance", { method: "PUT", body: { theme: "dark", accent: "teal", density: "compact", reduceMotion: false } });
 check("appearance saved to the account", r.status === 200 && (await o("/me")).data?.appearance?.accent === "teal");
 r = await o("/me/onboarding/privacy", { method: "PUT", body: { preset: "show-hustle" } });
-check("privacy preset saved", r.status === 200 && r.data.privacy.showSkills === true);
+check("privacy preset saved", r.status === 200 && r.data.privacy.showSkills?.public === true);
 r = await anon(`/users/olive${s}`);
 check("privacy preset applies to the public profile", r.data?.skills?.includes("Cake decorating") && r.data.totalCents === undefined, JSON.stringify(r.data));
 r = await o("/me/onboarding/finish", { body: {} });

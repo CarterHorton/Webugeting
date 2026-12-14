@@ -12,7 +12,7 @@ import {
   validatePrivacyStep,
   validateSkillsStep,
 } from "../../shared/onboarding";
-import { DEFAULT_PRIVACY } from "../../shared/privacy";
+import { DEFAULT_PRIVACY, EVERYONE, NOBODY, PROFILE_ITEMS } from "../../shared/privacy";
 
 describe("skill catalog", () => {
   it("has unique ids, and every skill points at real categories", () => {
@@ -50,12 +50,12 @@ describe("step validation", () => {
     expect(validateInterestsStep({ interests: [], hoursPerWeek: null, weeklyGoalCents: 1_000_000_01 }).ok).toBe(false);
   });
 
-  it("privacy: presets map to switches, Private is the default, custom is sanitized", () => {
-    expect(privacyForPreset("private")).toEqual({ ...DEFAULT_PRIVACY, showSkills: false });
-    expect(privacyForPreset("show-hustle")).toMatchObject({ showDisplayName: true, showSkills: true, showCategoryBreakdown: true, showTotalEarnings: false });
-    expect(Object.values(privacyForPreset("open-book")).every(Boolean)).toBe(true);
+  it("privacy: presets set who sees the profile, Private is the default, custom is sanitized", () => {
+    expect(privacyForPreset("private")).toEqual(DEFAULT_PRIVACY);
+    expect(privacyForPreset("show-hustle")).toMatchObject({ showDisplayName: EVERYONE, showSkills: EVERYONE, showCategoryBreakdown: EVERYONE, showTotalEarnings: NOBODY });
+    expect(PROFILE_ITEMS.every((k) => privacyForPreset("open-book")[k].public)).toBe(true);
     const custom = validatePrivacyStep({ preset: "custom", privacy: { showBio: true, sneaky: true }, emailOptIn: true });
-    expect(custom).toEqual({ ok: true, value: { privacy: { ...privacyForPreset("private"), showBio: true }, emailOptIn: true } });
+    expect(custom).toEqual({ ok: true, value: { privacy: { ...privacyForPreset("private"), showBio: EVERYONE }, emailOptIn: true } });
     expect(validatePrivacyStep({ preset: "everyone-everything" }).ok).toBe(false);
   });
 

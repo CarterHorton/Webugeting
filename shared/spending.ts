@@ -1,6 +1,6 @@
 import { validateAmountCents } from "./money";
 import { err, ok, type Result } from "./result";
-import { isSpendingCategoryId, type PersonalSubcategory, type SpendingCategoryId } from "./spending-categories";
+import { isSpendingCategoryId, NON_ESSENTIAL_IDS, type PersonalSubcategory, type SpendingCategoryId } from "./spending-categories";
 import { addDays, validateEntryDate, type DateWindow } from "./time";
 import { NOTE_MAX } from "./validation";
 
@@ -133,4 +133,27 @@ export function spendingByDay(ledger: DayLedger, counting: readonly string[], ra
     days.push({ date, countingCents, logged: checked || entered.has(date), checkedIn: checked, noSpend: checked && countingCents === 0 });
   }
   return days;
+}
+
+/**
+ * Consecutive no-spend days (a check-in and no counting spending) ending today, or ending
+ * yesterday while today isn't one yet (the day isn't over). Counting defaults to the
+ * non-essential base categories, the same for everyone (a private essential override doesn't apply).
+ */
+export function noSpendStreak(
+  ledger: { entries: readonly { date: string; categoryId: string; amountCents: number }[]; checkIns: readonly Pick<CheckIn, "date">[] },
+  today: string,
+  counting: readonly string[] = NON_ESSENTIAL_IDS,
+): number {
+  const counts = new Set(counting);
+  const spent = new Set(ledger.entries.filter((e) => counts.has(e.categoryId) && e.amountCents > 0).map((e) => e.date));
+  const checkedIn = new Set(ledger.checkIns.map((c) => c.date));
+  const noSpend = (date: string) => checkedIn.has(date) && !spent.has(date);
+  let day = noSpend(today) ? today : addDays(today, -1);
+  let streak = 0;
+  while (noSpend(day)) {
+    streak++;
+    day = addDays(day, -1);
+  }
+  return streak;
 }

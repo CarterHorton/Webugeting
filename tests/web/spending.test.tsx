@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpendingEntry } from "../../shared/spending";
 import { CategorySettings, CheckInButton, IncomeForm, MonthlyOverview, RecurringRules, SpendingForm } from "../../web/src/pages/Spending";
 import type { RecurringRule } from "../../shared/recurring";
-import { monthlyOverview } from "../../web/src/lib/budget";
+import { monthlyOverview } from "../../shared/overview";
 import { MemoryRouter } from "react-router-dom";
 import type { Me } from "../../shared/types";
 import { DEFAULT_PRIVACY } from "../../shared/privacy";

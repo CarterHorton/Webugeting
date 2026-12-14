@@ -1,5 +1,5 @@
 import { budgetSpans, rankBudgetBoard, type BudgetRow } from "../../../shared/budget";
-import { budgetMembers, type GroupSubcategory } from "../../../shared/budget-group";
+import { budgetMembers, UNSPLIT_KEY, type GroupSubcategory } from "../../../shared/budget-group";
 import { topCategories, type CategoryTotal } from "../../../shared/leaderboard";
 import { spendingCategoryLabel } from "../../../shared/spending-categories";
 import { weekIdForDate } from "../../../shared/time";
@@ -24,8 +24,9 @@ export function budgetCategoryTotals(data: GroupSpendingData): CategoryTotal[] {
   return topCategories(totals, 50);
 }
 
-/** A spending category or this group's subcategory, e.g. "Boba (Coffee & snacks)". */
+/** A spending category or this group's subcategory, e.g. "Boba (Coffee & snacks)". Members who keep their split private add to "Not split by category". */
 export function budgetCategoryLabel(id: string, subcategories: readonly GroupSubcategory[]): string {
+  if (id === UNSPLIT_KEY) return "Not split by category";
   const sub = subcategories.find((s) => s.id === id);
   return sub ? `${sub.label} (${spendingCategoryLabel(sub.parentId)})` : spendingCategoryLabel(id);
 }

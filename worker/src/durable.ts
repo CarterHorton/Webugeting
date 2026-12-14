@@ -3,7 +3,7 @@ import type { OnboardingStep } from "../../shared/onboarding";
 import type { Role } from "../../shared/roles";
 import type { AuditEntry } from "../../shared/types";
 import { DurableObject } from "cloudflare:workers";
-import type { PrivacySettings } from "../../shared/privacy";
+import type { BudgetStanding, PrivacySettings } from "../../shared/privacy";
 import { toIsoDate, type DateWindow } from "../../shared/time";
 import type { GroupInvite, PrivateEntry } from "../../shared/types";
 import { deriveAesKey, emailIndexKey, importMasterKey } from "./crypto/keys";
@@ -18,7 +18,7 @@ import { GlobalStatsService } from "./services/global-stats-service";
 import { GroupService, type NewGroup, type UserRef } from "./services/group-service";
 import { RegistryService, type AccountClaim } from "./services/registry-service";
 import type { IncomingResult, Person } from "./services/social-service";
-import { UserService, type GroupRef, type NewUser, type ProfilePatch } from "./services/user-service";
+import { UserService, type GroupRef, type NewUser, type ProfilePatch, type ProfileViewer } from "./services/user-service";
 
 /**
  * Thin Durable Object adapters. All business logic lives in ./services so it can
@@ -123,7 +123,9 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async listGroups() { return capture(async () => (await this.service()).listGroups()); }
   async addGroup(g: GroupRef) { return capture(async () => (await this.service()).addGroup(g)); }
   async removeGroup(id: string) { return capture(async () => (await this.service()).removeGroup(id)); }
-  async getPublicProfile() { return capture(async () => (await this.service()).getPublicProfile()); }
+  async getPublicProfile(viewer: ProfileViewer | undefined, now: number, standings: BudgetStanding[]) {
+    return capture(async () => (await this.service()).getPublicProfile(viewer, now, standings));
+  }
   async setPrivacy(p: PrivacySettings) { return capture(async () => (await this.service()).updateProfile({ privacy: p })); }
 
   // ----- friends & blocks (see services/social-service.ts) -----
@@ -346,6 +348,8 @@ export class GroupDO extends EncryptedDurableObject<GroupService> {
   async budgetPushTarget(userId: string, now: number) { return capture(async () => (await this.service()).budgetPushTarget(userId, now)); }
   async receiveBudgetDays(userId: string, days: unknown, now: number) { return capture(async () => (await this.service()).receiveBudgetDays(userId, days, now)); }
   async spending(userId: string) { return capture(async () => (await this.service()).spending(userId)); }
+  async budgetStanding(userId: string) { return capture(async () => (await this.service()).budgetStanding(userId)); }
+  async hideBudgetSplit(userId: string) { return capture(async () => (await this.service()).hideBudgetSplit(userId)); }
   async setMyBudget(userId: string, raw: unknown, now: number) { return capture(async () => (await this.service()).setMyBudget(userId, raw, now)); }
   /** Account deletion: see GroupService.purgeUser. Wipes the object entirely if nobody is left. */
   async purgeUser(userId: string) {

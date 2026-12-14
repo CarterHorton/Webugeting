@@ -40,7 +40,7 @@ const spending: GroupSpendingData = {
   ],
 };
 
-function fakeServer(snapshots: { weeks: BudgetSnapshot[]; final: BudgetSnapshot | null } = { weeks: [], final: null }, detail: GroupDetail = group) {
+function fakeServer(snapshots: { weeks: BudgetSnapshot[]; final: BudgetSnapshot | null } = { weeks: [], final: null }, detail: GroupDetail = group, data: GroupSpendingData = spending) {
   const sent: unknown[] = [];
   vi.stubGlobal(
     "fetch",
@@ -49,7 +49,7 @@ function fakeServer(snapshots: { weeks: BudgetSnapshot[]; final: BudgetSnapshot 
       if (init?.method === "PUT") sent.push([url, JSON.parse(String(init.body))]);
       if (url === "/api/me") return reply(me);
       if (url === "/api/groups/g3") return reply(detail);
-      if (url === "/api/groups/g3/spending") return reply(spending);
+      if (url === "/api/groups/g3/spending") return reply(data);
       if (url === "/api/groups/g3/leaderboard") return reply(snapshots);
       if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [] });
       if (url === "/api/me/onboarding") return reply({ error: "Not found" }, 404);
@@ -116,6 +116,22 @@ describe("a budget challenge's group page", () => {
     expect(totals.textContent).toContain("Boba");
     expect(totals.textContent).toContain("Coffee & snacks");
     expect(totals.textContent).toContain("$20.00");
+  });
+
+  it("scores a member who keeps their split private, and shows their spending only as a total", async () => {
+    const unsplit: GroupSpendingData = {
+      days: [...spending.days.filter((d) => d.userId === "u1"), { userId: "u2", date: "2026-12-08", cents: { unsplit: 900 }, logged: true, checkIn: false }],
+      feed: [],
+    };
+    fakeServer(undefined, group, unsplit);
+    renderAt("/groups/g3?tab=activity");
+    const totals = await screen.findByRole("figure");
+    expect(totals.textContent).toContain("Not split by category");
+    expect(totals.textContent).toContain("$9.00");
+    fireEvent.click(screen.getByRole("tab", { name: "Leaderboard" }));
+    const board = await screen.findByRole("table", { name: "This week so far" });
+    const bob = within(board).getAllByRole("row").find((r) => r.textContent?.includes("@bob")) as HTMLElement;
+    expect(cells(bob)[2]).toBe("$29.00 / $30.00"); // Dec 6-7 before he joined count in full ($10 each), plus $9.00
   });
 
   it("shows each member's budget on the members tab", async () => {

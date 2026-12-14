@@ -7,7 +7,7 @@ import {
   validatePersonalSubcategory,
   type PersonalSubcategory,
 } from "../../shared/spending-categories";
-import { spendingByDay, validateSpendingInput } from "../../shared/spending";
+import { noSpendStreak, spendingByDay, validateSpendingInput } from "../../shared/spending";
 
 describe("spending categories", () => {
   it("has the fixed base categories, essential first", () => {
@@ -148,5 +148,29 @@ describe("spending by day (for budget scoring)", () => {
       ["2026-12-07", false], // counting spending
       ["2026-12-08", false], // a recurring entry still counts as spending
     ]);
+  });
+});
+
+describe("no-spend streak", () => {
+  const checkIns = (...dates: string[]) => dates.map((date) => ({ date }));
+  const spend = (date: string, categoryId: string, amountCents = 500) => ({ date, categoryId, amountCents });
+
+  it("counts consecutive no-spend days ending today", () => {
+    const ledger = { entries: [], checkIns: checkIns("2026-12-10", "2026-12-12", "2026-12-13", "2026-12-14") };
+    expect(noSpendStreak(ledger, "2026-12-14")).toBe(3);
+  });
+
+  it("still counts when today isn't checked in yet, ending yesterday", () => {
+    const ledger = { entries: [], checkIns: checkIns("2026-12-12", "2026-12-13") };
+    expect(noSpendStreak(ledger, "2026-12-14")).toBe(2);
+  });
+
+  it("is broken by a missing day or by counting spending on a checked-in day; essentials don't break it", () => {
+    const ledger = {
+      entries: [spend("2026-12-12", "dining"), spend("2026-12-13", "groceries", 8_000)],
+      checkIns: checkIns("2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"),
+    };
+    expect(noSpendStreak(ledger, "2026-12-14")).toBe(2);
+    expect(noSpendStreak({ entries: [], checkIns: checkIns("2026-12-12") }, "2026-12-14")).toBe(0);
   });
 });
