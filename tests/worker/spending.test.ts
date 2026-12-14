@@ -101,7 +101,7 @@ describe("job / other income stays private", () => {
   it("is refused by a group even if someone tries to share it", async () => {
     const g = new GroupService((await makeStore("g")).store);
     const owner = { userId: "u1", username: "alice" };
-    await g.create({ id: "g1", name: "Winter", description: "", startDate: "2026-12-13", endDate: "2027-01-10", inviteCode: "invite-code-1", owner, now });
+    await g.create({ id: "g1", name: "Winter", description: "", startDate: "2026-12-13", endDate: "2027-01-10", inviteCode: "invite-code-1", type: "hustle", owner, now });
     await expectAppError(g.addEntry(owner, job, now), 400);
   });
 });
