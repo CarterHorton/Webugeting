@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import { unwrap } from "./errors";
-import { syncSpendingDays, type BudgetSyncPorts, type SyncReport } from "./services/budget-sync";
+import { resendAfterSplitChange, syncSpendingDays, type BudgetSyncPorts, type SyncReport } from "./services/budget-sync";
 
 /** The Durable Object calls behind services/budget-sync.ts for one user. */
 function ports(env: Env, userId: string, now: number): BudgetSyncPorts {
@@ -11,6 +11,8 @@ function ports(env: Env, userId: string, now: number): BudgetSyncPorts {
     target: (groupId) => unwrap(group(groupId).budgetPushTarget(userId, now)),
     ledger: (range) => unwrap(user.spendingLedger(range)),
     push: async (groupId, days) => void (await unwrap(group(groupId).receiveBudgetDays(userId, days, now))),
+    splitByCategory: async () => (await unwrap(user.getMe())).privacy.showSpendingTotals.members,
+    hideSplit: async (groupId) => void (await unwrap(group(groupId).hideBudgetSplit(userId))),
   };
 }
 
@@ -25,6 +27,18 @@ export async function syncUserSpending(env: Env, userId: string, dates: readonly
     return report;
   } catch (e) {
     console.error("budget sync failed", e instanceof Error ? e.message : "unknown");
+    return { pushed: 0, errors: [String(e)] };
+  }
+}
+
+/** After the user changes whether their budget challenges see their spending split by category. Logged, not returned, like the sync above. */
+export async function resendSpendingSplit(env: Env, userId: string, now: number): Promise<SyncReport> {
+  try {
+    const report = await resendAfterSplitChange(ports(env, userId, now), now);
+    if (report.errors.length > 0) console.error("budget split resend failed for some groups", report.errors.length);
+    return report;
+  } catch (e) {
+    console.error("budget split resend failed", e instanceof Error ? e.message : "unknown");
     return { pushed: 0, errors: [String(e)] };
   }
 }

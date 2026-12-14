@@ -28,7 +28,7 @@ import { RESET_TTL_MS } from "./services/password-reset";
 import { acceptFriendRequest, blockUser, sendFriendRequest, severFriendship, unblockUser, type SocialPort } from "./services/friend-flows";
 import { directChatName } from "./services/direct-chat-service";
 import type { IncomingResult, Person } from "./services/social-service";
-import { syncUserSpending } from "./spending-sync";
+import { resendSpendingSplit, syncUserSpending } from "./spending-sync";
 
 interface Ctx {
   request: Request;
@@ -417,7 +417,12 @@ router.on("GET", "/api/me", async (ctx) => {
 router.on("PATCH", "/api/me", async (ctx) => {
   const s = await requireSession(ctx);
   const body = await readJson(ctx.request);
-  return json(await unwrap(userObj(ctx.env, s.userId).updateProfile(body)));
+  const user = userObj(ctx.env, s.userId);
+  const before = (await unwrap(user.getMe())).privacy.showSpendingTotals.members;
+  const me = await unwrap(user.updateProfile(body));
+  // Budget challenges see the split by category only while this is on (shared/privacy.ts).
+  if (me.privacy.showSpendingTotals.members !== before) await resendSpendingSplit(ctx.env, s.userId, ctx.now);
+  return json(me);
 });
 
 /**

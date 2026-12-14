@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { rankBudgetBoard } from "../../shared/budget";
 import {
+  UNSPLIT_KEY,
+  validateGroupSpendingDay,
   budgetMembers,
   budgetRulesSentence,
   countingIds,
@@ -182,5 +184,18 @@ describe("budget members from a group's stored days", () => {
 
   it("leaves out anyone without a budget", () => {
     expect(budgetMembers(members, { u1: 7_000 }, "week", window, days).map((m) => m.username)).toEqual(["alice"]);
+  });
+});
+
+describe("a day sent without the split by category", () => {
+  const rules = { whatCounts: "non-essentials" as const, categoryIds: [] };
+  const day = (cents: Record<string, number>) => ({ date: "2026-12-09", cents, logged: true, checkIn: false, shared: [] });
+
+  it("is accepted as one counting total", () => {
+    expect(validateGroupSpendingDay(day({ [UNSPLIT_KEY]: 1_500 }), rules, [])).toEqual({ ok: true, value: day({ [UNSPLIT_KEY]: 1_500 }) });
+  });
+
+  it("can't be mixed with per-category totals", () => {
+    expect(validateGroupSpendingDay(day({ [UNSPLIT_KEY]: 1_500, coffee: 100 }), rules, []).ok).toBe(false);
   });
 });

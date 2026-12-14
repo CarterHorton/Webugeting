@@ -7,6 +7,7 @@ import {
   isEmptySpendingDay,
   validateGroupSpendingDay,
   validateGroupSubcategory,
+  withoutSplit,
   type BudgetPushTarget,
   type BudgetRules,
   type GroupSpendingDay,
@@ -28,7 +29,8 @@ import type { GroupMeta } from "./group-service";
  * - `budgets`                           personal mode: userId → that member's budget amount in cents
  * - `subcats`                           group subcategories (one list)
  * - `bday:<userId>:<date>`              one member's day as this group sees it (`GroupSpendingDay`):
- *                                       counting totals, logged / check-in, and their shared entries
+ *                                       counting totals (per category, or only the total if the member
+ *                                       hides the split), logged / check-in, and their shared entries
  * - `bsnap:<weekId>`, `bfinal`          published budget boards (scores only) and the final results
  */
 export class BudgetGroupService {
@@ -146,6 +148,14 @@ export class BudgetGroupService {
     }
     if (first) await this.store.put("meta", { ...meta, budgetDataAt: now } satisfies GroupMeta);
     return { stored };
+  }
+
+  /**
+   * The member stopped sharing their split by category: every day stored for them keeps only
+   * its total, including days in published weeks (which never change otherwise).
+   */
+  async hideSplit(userId: string): Promise<void> {
+    for (const [key, day] of await this.store.list<GroupSpendingDay>({ prefix: `bday:${userId}:` })) await this.store.put(key, withoutSplit(day));
   }
 
   /** Every member's stored days (scores are computed from these) and the shared entries feed, newest first. */

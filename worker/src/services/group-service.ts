@@ -284,6 +284,11 @@ export class GroupService {
     return this.budget.receiveDays(meta, me, days, now);
   }
 
+  /** The member hid their spending split by category (privacy); also applies after they left. */
+  async hideBudgetSplit(userId: string): Promise<void> {
+    if ((await this.meta()).budget) await this.budget.hideSplit(userId);
+  }
+
   /** Published budget boards, newest first, and the final results once the challenge has ended. */
   async budgetSnapshots(userId: string): Promise<{ weeks: BudgetSnapshot[]; final: BudgetSnapshot | null }> {
     const { meta } = await this.requireMember(userId);
