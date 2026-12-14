@@ -14,7 +14,7 @@ PCI-DSS is out of scope: there are no card or bank connections. The app still st
 - Strength rules are in `shared/password.ts`, enforced in both the browser and the Worker.
 - Hashed in the **Worker** with PBKDF2-HMAC-SHA256, 100,000 iterations (the Workers maximum), 16-byte salt. The Durable Object only receives the hash.
 - Constant-time comparison. A dummy hash is computed for unknown users so response timing doesn't reveal which accounts exist. One generic error message for all failures.
-- 5 failed attempts lock the account for 15 minutes.
+- 5 failed attempts from one address lock **that address** out of the account for 15 minutes (IPv6 counted per /64). Other addresses, like the owner's own, can still sign in, so a stranger who knows a username can't lock its owner out. A locked attempt gets the same answer as a wrong password, so the lock never reveals that an account exists. Addresses are kept only as a keyed hash, inside the account's encrypted storage.
 - **Password reset:** single-use link, valid 30 minutes, newest link only. The user's DO stores just a SHA-256 hash of the token. The token sits in the URL `#fragment` (never sent to servers or in Referer) and the page strips it from the address bar. "Forgot password" replies the same for unknown emails and sends after responding, so neither content nor timing reveals accounts. At most 3 reset emails per account per hour. Every bad link (wrong, expired, used, unknown account) gets the same error. A reset clears any login lock and **signs out every other device** (see Sessions).
 
 ## Emails
@@ -79,4 +79,9 @@ SSL/TLS → Edge Certificates → **Minimum TLS Version: TLS 1.3**, and enable *
 - Direct messages are encrypted at rest like everything else (per-conversation AES-256-GCM key) and can only be sent between people who are friends on both sides. Blocking ends the friendship, so it immediately stops new messages, friend requests and challenge invites. The blocked person isn't told.
 
 ## Known gaps (see QUESTIONS.md)
-No email verification at sign-up yet. No data export. Group chat messages can be reported but not yet removed by staff. Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
+No email verification at sign-up yet. No data export. Group chat messages can be reported but not yet removed by staff. The Worker's own limits on `/api/auth/*` (below) run after the request is billed, so also add the zone rule.
+
+## Rate limits on sign-in and sign-up
+- `worker/src/auth/rate-limit.ts` limits POSTs under `/api/auth/` (not sign-out) per client address, using the Workers Rate Limiting bindings in `worker/wrangler.toml`: `AUTH_LIMITER` (10 a minute) and, on `/api/auth/register` and `/api/auth/google/complete`, `SIGNUP_LIMITER` (3 a minute). IPv6 addresses count per /64. Over the limit the API answers 429 with the same message for every route, so it says nothing about accounts. Counts are kept per Cloudflare location and are approximate.
+- Missing bindings, loopback and requests without `CF-Connecting-IP` are not limited, so local dev and the CI smoke test run as before.
+- Zone rule (free plan, one rule allowed), set in the Cloudflare dashboard: zone carterbhorton.com, Security, Security rules, Create rule, Rate limiting rule. Match `(starts_with(http.request.uri.path, "/api/auth/") and http.request.method eq "POST")`, count by IP, 5 requests per 10 seconds, action Block for 10 seconds. This stops floods at the edge before they reach the Worker and count toward its daily request quota.

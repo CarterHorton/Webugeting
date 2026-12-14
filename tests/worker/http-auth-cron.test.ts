@@ -5,7 +5,7 @@ import { GoogleStrategy, LocalStrategy } from "../../worker/src/auth/strategies"
 import { hashPassword } from "../../worker/src/crypto/password";
 import { runDaily, type CronDeps } from "../../worker/src/cron";
 import { LogSender, ResendSender, emailSenderFor, googleOnlyResetEmail, passwordResetEmail, weeklyLeaderEmail } from "../../worker/src/email";
-import { assertSameOrigin, parseCookies, serializeCookie } from "../../worker/src/http";
+import { assertSameOrigin, clientAddress, parseCookies, serializeCookie } from "../../worker/src/http";
 import { Router } from "../../worker/src/router";
 
 const SECRET = "s".repeat(40);
@@ -37,6 +37,19 @@ describe("cookies + CSRF", () => {
     expect(() => assertSameOrigin(new Request("https://x/api", { method: "POST", headers: { Origin: app } }), app)).not.toThrow();
     expect(() => assertSameOrigin(new Request("https://x/api", { method: "POST", headers: { Origin: "https://evil.example" } }), app)).toThrow();
     expect(() => assertSameOrigin(new Request("https://x/api", { method: "POST" }), app)).toThrow();
+  });
+});
+
+describe("clientAddress", () => {
+  const from = (ip?: string) => clientAddress(new Request("https://x/", ip ? { headers: { "CF-Connecting-IP": ip } } : {}));
+
+  it("uses Cloudflare's address, cutting IPv6 to its /64", () => {
+    expect(from("203.0.113.7")).toBe("203.0.113.7");
+    expect(from("2001:db8:85a3:0042:1000:8a2e:0370:7334")).toBe("2001:db8:85a3:42::/64");
+    expect(from("2001:DB8:85A3:42::1")).toBe(from("2001:db8:85a3:42:ffff::2"));
+    expect(from("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(from("::ffff:198.51.100.4")).toBe("198.51.100.4");
+    expect(from()).toBeNull();
   });
 });
 

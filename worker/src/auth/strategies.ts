@@ -26,7 +26,7 @@ export interface AuthStrategy<Input> {
 export interface LocalDeps {
   /** Resolve "@username", "username" or an email address to a user id. */
   findUserId(identifier: string): Promise<string | undefined>;
-  /** Throws (e.g. 429) while the account is locked. Returns null for Google-only accounts. */
+  /** Null for Google-only accounts, and while this client is locked out (answered like a wrong password). */
   getPasswordHash(userId: string, now: number): Promise<string | null>;
   recordResult(userId: string, success: boolean, now: number): Promise<void>;
   getUsername(userId: string): Promise<string>;

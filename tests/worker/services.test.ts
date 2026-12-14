@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../worker/src/errors";
 import { GlobalStatsService } from "../../worker/src/services/global-stats-service";
-import { INITIAL_LOGIN_STATE, isLocked, LOCK_MS, MAX_FAILURES, nextLoginState } from "../../worker/src/services/lockout";
+import { INITIAL_LOGIN_STATE, isClientLocked, isLocked, LOCK_MS, MAX_FAILURES, MAX_TRACKED_CLIENTS, nextLoginState, recordAttempt, type LoginBook } from "../../worker/src/services/lockout";
 import { RegistryService } from "../../worker/src/services/registry-service";
 import { UserService } from "../../worker/src/services/user-service";
 import { makeStore } from "./helpers";
@@ -53,8 +53,33 @@ describe("login lockout", () => {
     expect(isLocked(s, 1000)).toBe(true);
     expect(isLocked(s, 1000 + LOCK_MS)).toBe(false);
     const afterExpiry = nextLoginState(s, false, 1000 + LOCK_MS);
-    expect(afterExpiry).toEqual({ failures: 1, lockedUntil: 0 });
+    expect(afterExpiry).toEqual({ failures: 1, lockedUntil: 0, lastFailureAt: 1000 + LOCK_MS });
     expect(nextLoginState(s, true, 1000)).toEqual(INITIAL_LOGIN_STATE);
+  });
+
+  it("starts a fresh count after a quiet spell", () => {
+    let s = INITIAL_LOGIN_STATE;
+    for (let i = 0; i < MAX_FAILURES - 1; i++) s = nextLoginState(s, false, 1000);
+    expect(nextLoginState(s, false, 1000 + LOCK_MS).failures).toBe(1);
+  });
+
+  it("locks one client without locking the others", () => {
+    let book: LoginBook = {};
+    for (let i = 0; i < MAX_FAILURES; i++) book = recordAttempt(book, "stranger", false, 1000);
+    expect(isClientLocked(book, "stranger", 1000)).toBe(true);
+    expect(isClientLocked(book, "owner", 1000)).toBe(false);
+    book = recordAttempt(book, "owner", true, 1000);
+    expect(isClientLocked(book, "stranger", 1000)).toBe(true);
+  });
+
+  it("forgets stale clients and caps how many it remembers", () => {
+    let book: LoginBook = {};
+    book = recordAttempt(book, "old", false, 1000);
+    book = recordAttempt(book, "new", false, 1000 + LOCK_MS);
+    expect(Object.keys(book)).toEqual(["new"]);
+    for (let i = 0; i < MAX_TRACKED_CLIENTS + 20; i++) book = recordAttempt(book, `c${i}`, false, 2000 + LOCK_MS + i);
+    expect(Object.keys(book)).toHaveLength(MAX_TRACKED_CLIENTS);
+    expect(book[`c${MAX_TRACKED_CLIENTS + 19}`]).toBeDefined();
   });
 });
 
@@ -100,11 +125,12 @@ describe("UserService", () => {
     expect(me.privacy).not.toHaveProperty("bogus");
   });
 
-  it("throws 429 while locked out", async () => {
+  it("answers a locked-out client like a wrong password, and only that client", async () => {
     const u = await newUser();
-    for (let i = 0; i < MAX_FAILURES; i++) await u.recordLoginResult(false, 1000);
-    await expect(u.getPasswordHash(1000)).rejects.toMatchObject({ status: 429 });
-    expect(await u.getPasswordHash(1000 + LOCK_MS)).toBe("h");
+    for (let i = 0; i < MAX_FAILURES; i++) await u.recordLoginResult(false, 1000, "stranger");
+    expect(await u.getPasswordHash(1000, "stranger")).toBeNull();
+    expect(await u.getPasswordHash(1000, "owner")).toBe("h");
+    expect(await u.getPasswordHash(1000 + LOCK_MS, "stranger")).toBe("h");
   });
 
   it("locks entry deletion after the week is published", async () => {

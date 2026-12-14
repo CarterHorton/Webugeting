@@ -442,7 +442,7 @@ check("bogus reset can't change a password", r.status === 400);
 
 for (let i = 0; i < 5; i++) await anon("/auth/login", { body: { identifier: `bob${s}`, password: "wrong" } });
 r = await anon("/auth/login", { body: { identifier: `bob${s}`, password: pw } });
-check("account locks after 5 failures", r.status === 429);
+check("account locks after 5 failures, with the same answer as a wrong password", r.status === 401);
 
 await a("/auth/logout", { body: {} });
 r = await a("/me");

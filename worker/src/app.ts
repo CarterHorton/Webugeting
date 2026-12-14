@@ -10,6 +10,7 @@ import { normalizeUsername, validateNewUsername, validateUsername } from "../../
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
 import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
 import { GoogleStrategy, LocalStrategy } from "./auth/strategies";
+import { enforceAuthLimits } from "./auth/rate-limit";
 import { decryptJson, encryptJson } from "./crypto/aes";
 import { fromBase64Url, randomId, timingSafeEqual, toBase64Url, utf8 } from "./crypto/encoding";
 import { deriveAesKey, deriveHmacKey, emailIndexKey, importMasterKey } from "./crypto/keys";
@@ -18,7 +19,7 @@ import { blindIndex, signToken, verifyToken } from "./crypto/tokens";
 import type { Env } from "./env";
 import { emailSenderFor, googleOnlyResetEmail, passwordResetEmail, reportEmail } from "./email";
 import { AppError, badRequest, unwrap } from "./errors";
-import { assertSameOrigin, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
+import { assertSameOrigin, clientAddress, errorResponse, json, parseCookies, readJson, redirect, serializeCookie } from "./http";
 import { Router, type Params } from "./router";
 import { checkDeletionConfirmation } from "./services/account-deletion";
 import { globalContributionCents } from "./services/global-stats-service";
@@ -54,6 +55,7 @@ interface Keys {
   googleIndex: CryptoKey;
   pending: CryptoKey;
   oauthState: CryptoKey;
+  loginClient: CryptoKey;
 }
 let keyCache: { master: string; keys: Promise<Keys> } | undefined;
 function keys(env: Env): Promise<Keys> {
@@ -67,6 +69,7 @@ function keys(env: Env): Promise<Keys> {
           googleIndex: await deriveHmacKey(m, "google-index"),
           pending: await deriveAesKey(m, "pending-signup"),
           oauthState: await deriveHmacKey(m, "oauth-state"),
+          loginClient: await deriveHmacKey(m, "login-client"),
         };
       })(),
     };
@@ -75,6 +78,14 @@ function keys(env: Env): Promise<Keys> {
 }
 
 const isSecure = (env: Env) => env.APP_ORIGIN.startsWith("https://");
+
+/**
+ * Who is trying a password, for the per-client login lockout: a keyed hash of the caller's
+ * address (IPv6 cut to its /64), so no address is ever stored.
+ */
+async function loginClient(env: Env, request: Request): Promise<string> {
+  return blindIndex((await keys(env)).loginClient, clientAddress(request) ?? "unknown");
+}
 const ID_RE = /^[A-Za-z0-9_-]{10,64}$/;
 
 /**
@@ -151,6 +162,7 @@ router.on("POST", "/api/auth/register", async (ctx) => {
 router.on("POST", "/api/auth/login", async (ctx) => {
   const body = await readJson(ctx.request);
   const env = ctx.env;
+  const client = await loginClient(env, ctx.request);
   const strategy = new LocalStrategy({
     findUserId: async (identifier) => {
       const id = identifier.trim();
@@ -161,8 +173,8 @@ router.on("POST", "/api/auth/login", async (ctx) => {
       }
       return unwrap(registry(env).lookupUsername(normalizeUsername(id)));
     },
-    getPasswordHash: (userId, now) => unwrap(userObj(env, userId).getPasswordHash(now)),
-    recordResult: (userId, ok, now) => unwrap(userObj(env, userId).recordLoginResult(ok, now)),
+    getPasswordHash: (userId, now) => unwrap(userObj(env, userId).getPasswordHash(now, client)),
+    recordResult: (userId, ok, now) => unwrap(userObj(env, userId).recordLoginResult(ok, now, client)),
     getUsername: async (userId) => (await unwrap(userObj(env, userId).getMe())).username,
   });
   const outcome = await strategy.authenticate(
@@ -416,9 +428,10 @@ router.on("DELETE", "/api/me", async (ctx) => {
   const me = await unwrap(user.getMe());
   const password = checkDeletionConfirmation(await readJson(ctx.request), me.username, me.hasPassword);
   if (password !== null) {
-    const hash = await unwrap(user.getPasswordHash(ctx.now));
+    const client = await loginClient(ctx.env, ctx.request);
+    const hash = await unwrap(user.getPasswordHash(ctx.now, client));
     const ok = hash !== null && (await verifyPassword(password, hash));
-    await unwrap(user.recordLoginResult(ok, ctx.now));
+    await unwrap(user.recordLoginResult(ok, ctx.now, client));
     // 403, not 401: the session is fine, and the browser treats 401 as "signed out".
     if (!ok) throw new AppError(403, "That password is not right");
   }
@@ -1067,6 +1080,7 @@ export async function handleRequest(
   try {
     if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, { status: 404 });
     assertSameOrigin(request, env.APP_ORIGIN);
+    await enforceAuthLimits(request, url.pathname, env);
     const match = router.match(request.method, url.pathname);
     if (match === null) return json({ error: "Not found" }, { status: 404 });
     if (match === "method-not-allowed") return json({ error: "Method not allowed" }, { status: 405 });

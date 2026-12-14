@@ -71,6 +71,25 @@ export function serializeCookie(name: string, value: string, opts: CookieOptions
 }
 
 /**
+ * The caller's address as Cloudflare's edge saw it (clients can't set this header). IPv6 is
+ * cut to its /64, the block one home or server gets, so rotating addresses inside it doesn't
+ * count as a new caller. Null when the header is missing (local tools).
+ */
+export function clientAddress(request: Request): string | null {
+  const ip = request.headers.get("CF-Connecting-IP")?.trim();
+  if (!ip) return null;
+  if (!ip.includes(":")) return ip;
+  const addr = (ip.split("%")[0] ?? "").toLowerCase();
+  const last = addr.slice(addr.lastIndexOf(":") + 1);
+  if (last.includes(".")) return last; // IPv4-mapped (::ffff:1.2.3.4)
+  const [head = "", tail] = addr.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? h : [...h, ...Array<string>(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "") || "0").join(":")}::/64`;
+}
+
+/**
  * CSRF defence for state-changing requests: browsers always send Origin on
  * cross-site POST/PATCH/DELETE, so we require it to match the app's origin.
  * Combined with SameSite=Lax cookies this blocks cross-site form posts.
