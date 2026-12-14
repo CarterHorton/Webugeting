@@ -16,7 +16,7 @@ import {
 } from "../../../shared/onboarding";
 import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
-import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
+import { DEFAULT_PRIVACY, sanitizePrivacy, STRANGER, toPublicProfile, type PrivacySettings, type PublicProfile, type Viewer } from "../../../shared/privacy";
 import { hustleEntries } from "../../../shared/income";
 import { isEntryDateLocked } from "../../../shared/time";
 import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEntry, Suspension } from "../../../shared/types";
@@ -77,6 +77,12 @@ export type PasswordResetRequest =
   | { kind: "link"; email: string; username: string; token: string }
   | { kind: "google-only"; email: string; username: string }
   | { kind: "throttled" };
+
+/** Someone looking at a profile: who they are and the challenges they are in (read from their own object). */
+export interface ProfileViewer {
+  userId: string;
+  groupIds: readonly string[];
+}
 
 export interface GroupRef {
   id: string;
@@ -471,7 +477,19 @@ export class UserService {
 
   // ----- public profile -----
 
-  async getPublicProfile(): Promise<PublicProfile> {
+  /** How `viewer` relates to this user. Only this user's own object decides friends and blocks. The owner sees the public view. */
+  private async viewerRelation(viewer: ProfileViewer | undefined, r: UserRecord): Promise<Viewer> {
+    if (!viewer || viewer.userId === r.userId) return STRANGER;
+    const theirs = new Set(viewer.groupIds);
+    return {
+      blocked: await this.social.isBlocking(viewer.userId),
+      friend: await this.social.isFriend(viewer.userId),
+      member: (await this.listGroups()).some((g) => theirs.has(g.id)),
+    };
+  }
+
+  /** The profile as `viewer` may see it (signed out when missing). */
+  async getPublicProfile(viewer?: ProfileViewer): Promise<PublicProfile> {
     const r = await this.record();
     // Private "Job / other income" never appears on a profile.
     const entries = hustleEntries(await this.listEntries());
@@ -490,7 +508,7 @@ export class UserService {
         .map((e) => ({ date: e.date, categoryId: e.categoryId, note: e.note, amountCents: e.amountCents })),
       skills: [...hustle.skills.map(skillLabel), ...hustle.customSkills],
     };
-    return toPublicProfile(full, sanitizePrivacy(r.privacy));
+    return toPublicProfile(full, sanitizePrivacy(r.privacy), await this.viewerRelation(viewer, r));
   }
 }
 

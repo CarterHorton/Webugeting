@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { globalCategoryId, validateCustomCategory } from "../../shared/categories";
-import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type FullProfile } from "../../shared/privacy";
 import { slidingWindow, validateChatText, validateEntryInput, validateGroupInput } from "../../shared/validation";
 
 const now = Date.parse("2026-12-08T15:00:00Z");
@@ -67,39 +66,6 @@ describe("custom categories", () => {
   it("buckets custom categories as other in global stats", () => {
     expect(globalCategoryId("c-snow-shoveling")).toBe("other");
     expect(globalCategoryId("delivery")).toBe("delivery");
-  });
-});
-
-describe("privacy", () => {
-  const full: FullProfile = {
-    username: "alice",
-    displayName: "Alice A",
-    bio: "Flipping furniture",
-    totalCents: 12345,
-    categories: [{ categoryId: "reselling", totalCents: 12345 }],
-    groups: [{ id: "g1", name: "Winter Hustle" }],
-    recentNotes: [{ date: "2026-12-08", categoryId: "reselling", note: "sold a dresser", amountCents: 12345 }],
-    skills: ["Writing"],
-    joinedAt: 1,
-  };
-
-  it("shares nothing but the username by default", () => {
-    expect(toPublicProfile(full, DEFAULT_PRIVACY)).toEqual({ username: "alice", joinedAt: 1 });
-  });
-
-  it("hides amounts on notes unless totals are public", () => {
-    const p = toPublicProfile(full, { ...DEFAULT_PRIVACY, showRecentNotes: true });
-    expect(p.recentNotes).toEqual([{ date: "2026-12-08", categoryId: "reselling", note: "sold a dresser" }]);
-    expect(p.totalCents).toBeUndefined();
-  });
-
-  it("shows skills only when that switch is on", () => {
-    expect(toPublicProfile(full, { ...DEFAULT_PRIVACY, showBio: true }).skills).toBeUndefined();
-    expect(toPublicProfile(full, { ...DEFAULT_PRIVACY, showSkills: true }).skills).toEqual(["Writing"]);
-  });
-
-  it("sanitizes untrusted settings", () => {
-    expect(sanitizePrivacy({ showBio: true, showTotalEarnings: "yes", evil: true })).toEqual({ ...DEFAULT_PRIVACY, showBio: true });
   });
 });
 

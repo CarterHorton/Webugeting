@@ -1,5 +1,5 @@
 import { DEFAULT_CATEGORIES, isDefaultCategory } from "./categories";
-import { DEFAULT_PRIVACY, sanitizePrivacy, type PrivacySettings } from "./privacy";
+import { DEFAULT_PRIVACY, EVERYONE, PROFILE_ITEMS, sanitizePrivacy, type PrivacySettings } from "./privacy";
 
 /**
  * Onboarding: the questions, their validation, privacy presets and hustle suggestions.
@@ -162,8 +162,8 @@ export const PRIVACY_PRESETS = [
 export type PrivacyPreset = (typeof PRIVACY_PRESETS)[number]["id"];
 
 export function privacyForPreset(preset: PrivacyPreset): PrivacySettings {
-  if (preset === "show-hustle") return { ...DEFAULT_PRIVACY, showDisplayName: true, showBio: true, showSkills: true, showCategoryBreakdown: true };
-  if (preset === "open-book") return Object.fromEntries(Object.keys(DEFAULT_PRIVACY).map((k) => [k, true])) as unknown as PrivacySettings;
+  if (preset === "show-hustle") return { ...DEFAULT_PRIVACY, showDisplayName: EVERYONE, showBio: EVERYONE, showSkills: EVERYONE, showCategoryBreakdown: EVERYONE };
+  if (preset === "open-book") return { ...DEFAULT_PRIVACY, ...Object.fromEntries(PROFILE_ITEMS.map((k) => [k, EVERYONE])) };
   return { ...DEFAULT_PRIVACY };
 }
 

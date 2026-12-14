@@ -18,7 +18,7 @@ import { GlobalStatsService } from "./services/global-stats-service";
 import { GroupService, type NewGroup, type UserRef } from "./services/group-service";
 import { RegistryService, type AccountClaim } from "./services/registry-service";
 import type { IncomingResult, Person } from "./services/social-service";
-import { UserService, type GroupRef, type NewUser, type ProfilePatch } from "./services/user-service";
+import { UserService, type GroupRef, type NewUser, type ProfilePatch, type ProfileViewer } from "./services/user-service";
 
 /**
  * Thin Durable Object adapters. All business logic lives in ./services so it can
@@ -123,7 +123,7 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async listGroups() { return capture(async () => (await this.service()).listGroups()); }
   async addGroup(g: GroupRef) { return capture(async () => (await this.service()).addGroup(g)); }
   async removeGroup(id: string) { return capture(async () => (await this.service()).removeGroup(id)); }
-  async getPublicProfile() { return capture(async () => (await this.service()).getPublicProfile()); }
+  async getPublicProfile(viewer?: ProfileViewer) { return capture(async () => (await this.service()).getPublicProfile(viewer)); }
   async setPrivacy(p: PrivacySettings) { return capture(async () => (await this.service()).updateProfile({ privacy: p })); }
 
   // ----- friends & blocks (see services/social-service.ts) -----

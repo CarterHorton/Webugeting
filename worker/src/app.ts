@@ -711,8 +711,11 @@ async function discoverUser(env: Env, raw: unknown, viewerId: string | null): Pr
 }
 
 router.on("GET", "/api/users/:username", async (ctx, params) => {
-  const user = await discoverUser(ctx.env, params.username, ctx.session?.userId ?? null);
-  return json(await unwrap(userObj(ctx.env, user.userId).getPublicProfile()));
+  const viewerId = ctx.session?.userId ?? null;
+  const user = await discoverUser(ctx.env, params.username, viewerId);
+  // Who is looking decides what they see (friends and challenge members may see more; see shared/privacy.ts).
+  const viewer = viewerId ? { userId: viewerId, groupIds: (await unwrap(userObj(ctx.env, viewerId).listGroups())).map((g) => g.id) } : undefined;
+  return json(await unwrap(userObj(ctx.env, user.userId).getPublicProfile(viewer)));
 });
 
 // ----- friends & blocking -----

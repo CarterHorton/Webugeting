@@ -121,7 +121,7 @@ describe("UserService", () => {
     await expect(u.updateProfile({ bio: "x".repeat(281) })).rejects.toBeInstanceOf(AppError);
     const me = await u.updateProfile({ displayName: "  Alice ", privacy: { showBio: true, bogus: 1 } });
     expect(me.displayName).toBe("Alice");
-    expect(me.privacy.showBio).toBe(true);
+    expect(me.privacy.showBio).toEqual({ members: true, friends: true, public: true });
     expect(me.privacy).not.toHaveProperty("bogus");
   });
 
