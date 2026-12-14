@@ -17,6 +17,7 @@ import { addDays, isWithinPersonalHistory, PERSONAL_HISTORY_DAYS } from "../../.
 import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { CategoryBars } from "../components/CategoryBars";
+import { SectionPanel, type PanelSection } from "../components/SectionPanel";
 import { monthlyOverview, monthRange, type MonthlyOverview as Overview } from "../../../shared/overview";
 import { categoriesByRecentUse } from "../lib/budget";
 import { localToday, percentOf } from "../lib/stats";
@@ -94,97 +95,124 @@ export function Spending() {
       ? groupSubs.find((g) => g.groupId === e.groupSubcategory?.groupId && g.sub.id === e.groupSubcategory.id)?.sub.label
       : setup.subcategories.find((s) => s.id === e.subcategoryId)?.label;
 
-  return (
-    <>
-      <h1>Spending</h1>
-      {loadError && <p className="error">{loadError}</p>}
-      <div className="grid">
-        <SpendingForm recent={entries} subcategories={setup.subcategories} groupSubcategories={groupSubs} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
-        <IncomeForm onSaved={(e) => setEarnings((prev) => [e, ...prev])} />
+  const sections: PanelSection[] = [
+    { id: "overview", label: "Overview", content: <MonthlyOverview overview={overview} /> },
+    {
+      id: "log",
+      label: "Log spending",
+      content: <SpendingForm recent={entries} subcategories={setup.subcategories} groupSubcategories={groupSubs} onSaved={(e) => setEntries((prev) => [e, ...prev])} />,
+    },
+    {
+      id: "income",
+      label: "Log income",
+      content: (
+        <>
+          <IncomeForm onSaved={(e) => setEarnings((prev) => [e, ...prev])} />
+          {income.length > 0 && (
+            <section className="card">
+              <h2>This month's job / other income</h2>
+              <ul className="list">
+                {income.map((e) => (
+                  <li key={e.id}>
+                    {e.date} · {formatCents(e.amountCents)} {e.note && <span className="muted">{e.note}</span>}{" "}
+                    {isWithinPersonalHistory(e.date, Date.now()) && (
+                      <button type="button" className="link danger" onClick={() => removeIncome(e.id)}>Delete</button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "check-in",
+      label: "Nothing to log?",
+      content: (
         <section className="card">
           <h2>Nothing to log?</h2>
           <p className="muted">Check in on days you spent nothing in the categories your challenges count. Essentials are fine.</p>
           <CheckInButton today={today} checkIns={checkIns} onChange={setCheckIns} />
         </section>
-      </div>
-
-      <MonthlyOverview overview={overview} />
-
-      <section className="card">
-        <h2>This month's spending</h2>
-        {thisMonth.length === 0 && hustleCosts.length === 0 ? (
-          <p className="muted">No spending logged this month.</p>
-        ) : (
-          <table className="entries">
-            <thead>
-              <tr>
-                <th scope="col">Date</th>
-                <th scope="col">Category</th>
-                <th scope="col">Note</th>
-                <th scope="col" className="num">Amount</th>
-                <th scope="col"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {thisMonth.map((e) => (
-                <tr key={e.id}>
-                  <td>{e.date}</td>
-                  <td>
-                    {spendingCategoryLabel(e.categoryId)}
-                    {subLabel(e) && <span className="muted small"> · {subLabel(e)}</span>}
-                    {e.recurringRuleId && <span className="muted small"> (repeating)</span>}
-                  </td>
-                  <td>{e.note}</td>
-                  <td className="num">{formatCents(e.amountCents)}</td>
-                  <td>
-                    {!isWithinPersonalHistory(e.date, Date.now()) ? (
-                      <span className="muted small" title={`Older than ${PERSONAL_HISTORY_DAYS} days`}>locked</span>
-                    ) : (
-                      <button className="link danger" onClick={() => remove(e)}>Delete</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {hustleCosts.map((e) => (
-                <tr key={`hustle-${e.id}`}>
-                  <td>{e.date}</td>
-                  <td>Hustle</td>
-                  <td className="muted small">From your earnings log</td>
-                  <td className="num">{formatCents(e.expenseCents ?? 0)}</td>
-                  <td />
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      {income.length > 0 && (
+      ),
+    },
+    {
+      id: "entries",
+      label: "This month's spending",
+      content: (
         <section className="card">
-          <h2>This month's job / other income</h2>
-          <ul className="list">
-            {income.map((e) => (
-              <li key={e.id}>
-                {e.date} · {formatCents(e.amountCents)} {e.note && <span className="muted">{e.note}</span>}{" "}
-                {isWithinPersonalHistory(e.date, Date.now()) && (
-                  <button type="button" className="link danger" onClick={() => removeIncome(e.id)}>Delete</button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <h2>This month's spending</h2>
+          {thisMonth.length === 0 && hustleCosts.length === 0 ? (
+            <p className="muted">No spending logged this month.</p>
+          ) : (
+            <table className="entries">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Note</th>
+                  <th scope="col" className="num">Amount</th>
+                  <th scope="col"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {thisMonth.map((e) => (
+                  <tr key={e.id}>
+                    <td>{e.date}</td>
+                    <td>
+                      {spendingCategoryLabel(e.categoryId)}
+                      {subLabel(e) && <span className="muted small"> · {subLabel(e)}</span>}
+                      {e.recurringRuleId && <span className="muted small"> (repeating)</span>}
+                    </td>
+                    <td>{e.note}</td>
+                    <td className="num">{formatCents(e.amountCents)}</td>
+                    <td>
+                      {!isWithinPersonalHistory(e.date, Date.now()) ? (
+                        <span className="muted small" title={`Older than ${PERSONAL_HISTORY_DAYS} days`}>locked</span>
+                      ) : (
+                        <button className="link danger" onClick={() => remove(e)}>Delete</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {hustleCosts.map((e) => (
+                  <tr key={`hustle-${e.id}`}>
+                    <td>{e.date}</td>
+                    <td>Hustle</td>
+                    <td className="muted small">From your earnings log</td>
+                    <td className="num">{formatCents(e.expenseCents ?? 0)}</td>
+                    <td />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
-      )}
+      ),
+    },
+    {
+      id: "repeating",
+      label: "Repeating spending",
+      content: (
+        <RecurringRules
+          rules={setup.rules}
+          onChange={(rules) => {
+            setSetup((prev) => ({ ...prev, rules }));
+            // A new rule that is due today has already created today's entry.
+            void load();
+          }}
+        />
+      ),
+    },
+    { id: "categories", label: "Your categories", content: <CategorySettings setup={setup} onChange={setSetup} /> },
+  ];
 
-      <RecurringRules
-        rules={setup.rules}
-        onChange={(rules) => {
-          setSetup((prev) => ({ ...prev, rules }));
-          // A new rule that is due today has already created today's entry.
-          void load();
-        }}
-      />
-
-      <CategorySettings setup={setup} onChange={setSetup} />
+  return (
+    <>
+      <h1>Spending</h1>
+      {loadError && <p className="error">{loadError}</p>}
+      <SectionPanel label="Spending sections" sections={sections} />
     </>
   );
 }

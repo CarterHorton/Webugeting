@@ -12,6 +12,7 @@ import { useAuth } from "../auth";
 import { CategoryBars } from "../components/CategoryBars";
 import { GlobalTopHustles } from "../components/GlobalTopHustles";
 import { InvitesCard } from "../components/InvitesCard";
+import { SectionPanel, type PanelSection } from "../components/SectionPanel";
 import { PersonalizeCard, WeeklyGoal } from "../components/OnboardingCards";
 import { useSocial } from "../lib/social";
 import { categoryBreakdown, localToday } from "../lib/stats";
@@ -60,31 +61,40 @@ export function Dashboard() {
     }
   }
 
-  return (
-    <>
-      <h1>Hey @{me?.username}</h1>
-      {loadError && <p className="error">{loadError}</p>}
-      {me && <PersonalizeCard me={me} view={onboarding} />}
-      <InvitesCard social={social} onChange={reloadSocial} />
-      <div className="stats-row">
-        {onboarding?.profile.weeklyGoalCents ? <WeeklyGoal goalCents={onboarding.profile.weeklyGoalCents} weekCents={weekTotal} /> : null}
-        <div className="stat">
-          <span className="stat-value">{formatCents(weekTotal)}</span>
-          <span className="stat-label">This week</span>
-        </div>
-        <div className="stat">
-          <span className="stat-value">{formatCents(total)}</span>
-          <span className="stat-label">All time</span>
-        </div>
-        <div className="stat">
-          <span className="stat-value">{groups.filter((g) => g.status !== "archived").length}</span>
-          <span className="stat-label">Active challenges</span>
-        </div>
-      </div>
-
-      <div className="grid">
-        <EntryForm groups={details.filter((d) => d.type === "hustle")} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
-
+  const sections: PanelSection[] = [
+    {
+      id: "overview",
+      label: "Overview",
+      content: (
+        <>
+          <div className="stats-row">
+            {onboarding?.profile.weeklyGoalCents ? <WeeklyGoal goalCents={onboarding.profile.weeklyGoalCents} weekCents={weekTotal} /> : null}
+            <div className="stat">
+              <span className="stat-value">{formatCents(weekTotal)}</span>
+              <span className="stat-label">This week</span>
+            </div>
+            <div className="stat">
+              <span className="stat-value">{formatCents(total)}</span>
+              <span className="stat-label">All time</span>
+            </div>
+            <div className="stat">
+              <span className="stat-value">{groups.filter((g) => g.status !== "archived").length}</span>
+              <span className="stat-label">Active challenges</span>
+            </div>
+          </div>
+          {me && <PersonalizeCard me={me} view={onboarding} />}
+        </>
+      ),
+    },
+    {
+      id: "log",
+      label: "Log earnings",
+      content: <EntryForm groups={details.filter((d) => d.type === "hustle")} onSaved={(e) => setEntries((prev) => [e, ...prev])} />,
+    },
+    {
+      id: "challenges",
+      label: "Your challenges",
+      content: (
         <section className="card">
           <div className="row spread">
             <h2>Your challenges</h2>
@@ -106,52 +116,70 @@ export function Dashboard() {
             </ul>
           )}
         </section>
-      </div>
-
-      <section className="card">
-        <h2>Where your money comes from</h2>
-        <CategoryBars data={categoryBreakdown(entries)} custom={allCustom} />
-      </section>
-
-      <GlobalTopHustles />
-
-      <section className="card">
-        <h2>Your entries</h2>
-        {entries.length === 0 ? (
-          <p className="muted">Nothing logged yet.</p>
-        ) : (
-          <table className="entries">
-            <thead>
-              <tr>
-                <th scope="col">Date</th>
-                <th scope="col">Category</th>
-                <th scope="col">Note</th>
-                <th scope="col" className="num">Earned</th>
-                {anyExpenses && <th scope="col" className="num">Spent</th>}
-                <th scope="col"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((e) => (
-                <tr key={e.id}>
-                  <td>{e.date}</td>
-                  <td>{categoryLabel(e.categoryId, allCustom)}</td>
-                  <td>{e.note}{e.note && !e.shareNote && <span className="muted small"> (private)</span>}</td>
-                  <td className="num">{formatCents(e.amountCents)}</td>
-                  {anyExpenses && <td className="num">{e.expenseCents ? formatCents(e.expenseCents) : "—"}</td>}
-                  <td>
-                    {isEntryDateLocked(e.date, Date.now()) ? (
-                      <span className="muted small" title="This week's leaderboard is published">locked</span>
-                    ) : (
-                      <button className="link danger" onClick={() => remove(e.id)}>Delete</button>
-                    )}
-                  </td>
+      ),
+    },
+    {
+      id: "sources",
+      label: "Where your money comes from",
+      content: (
+        <section className="card">
+          <h2>Where your money comes from</h2>
+          <CategoryBars data={categoryBreakdown(entries)} custom={allCustom} />
+        </section>
+      ),
+    },
+    { id: "top-hustles", label: "Top hustles", content: <GlobalTopHustles /> },
+    {
+      id: "entries",
+      label: "Your entries",
+      content: (
+        <section className="card">
+          <h2>Your entries</h2>
+          {entries.length === 0 ? (
+            <p className="muted">Nothing logged yet.</p>
+          ) : (
+            <table className="entries">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Note</th>
+                  <th scope="col" className="num">Earned</th>
+                  {anyExpenses && <th scope="col" className="num">Spent</th>}
+                  <th scope="col"><span className="sr-only">Actions</span></th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+              </thead>
+              <tbody>
+                {entries.map((e) => (
+                  <tr key={e.id}>
+                    <td>{e.date}</td>
+                    <td>{categoryLabel(e.categoryId, allCustom)}</td>
+                    <td>{e.note}{e.note && !e.shareNote && <span className="muted small"> (private)</span>}</td>
+                    <td className="num">{formatCents(e.amountCents)}</td>
+                    {anyExpenses && <td className="num">{e.expenseCents ? formatCents(e.expenseCents) : "—"}</td>}
+                    <td>
+                      {isEntryDateLocked(e.date, Date.now()) ? (
+                        <span className="muted small" title="This week's leaderboard is published">locked</span>
+                      ) : (
+                        <button className="link danger" onClick={() => remove(e.id)}>Delete</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <h1>Hey @{me?.username}</h1>
+      {loadError && <p className="error">{loadError}</p>}
+      <InvitesCard social={social} onChange={reloadSocial} />
+      <SectionPanel label="Dashboard sections" sections={sections} />
     </>
   );
 }

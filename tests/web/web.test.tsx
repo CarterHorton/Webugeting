@@ -187,7 +187,7 @@ describe("deleting the account in the app", () => {
       }),
     );
     render(
-      <MemoryRouter initialEntries={["/settings"]}>
+      <MemoryRouter initialEntries={["/settings?section=delete"]}>
         <AuthProvider>
           <App />
         </AuthProvider>
@@ -250,7 +250,7 @@ describe("log out of all devices", () => {
       }),
     );
     render(
-      <MemoryRouter initialEntries={["/settings"]}>
+      <MemoryRouter initialEntries={["/settings?section=devices"]}>
         <AuthProvider>
           <App />
         </AuthProvider>
@@ -372,6 +372,7 @@ describe("the homepage", () => {
     renderHome(me);
     expect(await screen.findByRole("heading", { name: "Hey @alice" })).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 1, name: /entrepreneurial spirit/ })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Top hustles" }));
     expect(await screen.findByRole("heading", { name: "Top 5 most profitable side hustles" })).toBeTruthy();
   });
 });

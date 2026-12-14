@@ -35,7 +35,7 @@ function renderSettings(privacy: PrivacySettings = DEFAULT_PRIVACY) {
     }),
   );
   render(
-    <MemoryRouter initialEntries={["/settings"]}>
+    <MemoryRouter initialEntries={["/settings?section=privacy"]}>
       <AuthProvider>
         <App />
       </AuthProvider>
