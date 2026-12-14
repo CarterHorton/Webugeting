@@ -198,6 +198,17 @@ The homepage brief listed "goals and streaks", but the app has **weekly goals on
 
 > Answer:
 
+### A22. ~~Budget challenges~~ **Decided 2026-12-14: designed, not built yet**
+A second challenge type that ranks by **% of a non-essential budget left**, not by money earned. Today's type becomes the **Hustle challenge**. The app also gains personal budgeting: a spending log (essential and non-essential), recurring bills, private income and a monthly overview. Full spec: `docs/BUDGET_CHALLENGE.md`. Receipt scanning is v2; research is in `docs/RECEIPT_SCANNING.md`.
+
+Key calls: honor system with days logged on the board; unlogged days and days before a late joiner joined count as spending the full daily allowance; no skip or pass days; budgets lock at start; every spending entry counts in every active budget challenge; spending never feeds public stats.
+
+Small defaults chosen during design (change any you like):
+- A month is 365.25 / 12 days when converting a monthly budget to a daily allowance.
+- An unlogged day counts as the daily allowance **or** its counting recurring spending, whichever is higher.
+- The check-in button says "No counted spending today", since essentials may still have been logged.
+- Personal subcategories are capped at 30 per user, the same as group categories.
+
 ## Part B: Small decisions I made (change any you like)
 
 | # | Decision | Where |
