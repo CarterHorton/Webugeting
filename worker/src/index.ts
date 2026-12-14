@@ -24,6 +24,9 @@ export default {
         getNotificationEmail: (userId) => unwrap(env.USERS.get(env.USERS.idFromName(userId)).getNotificationEmail()),
         sendEmail: (msg) => email.send(msg),
         groupUrl: (id) => `${env.APP_ORIGIN}/groups/${id}`,
+        listRecurringUsers: () => unwrap(registry.listRecurringUsers()),
+        runRecurring: (userId, now) => unwrap(env.USERS.get(env.USERS.idFromName(userId)).runRecurring(now)),
+        forgetRecurringUser: (userId) => unwrap(registry.removeRecurringUser(userId)),
       },
       controller.scheduledTime,
     ).then((report) => console.log("daily job", JSON.stringify({ ...report, errors: report.errors.length })));

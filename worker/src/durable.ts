@@ -76,6 +76,9 @@ export class RegistryDO extends EncryptedDurableObject<RegistryService> {
   async audit(entry: AuditEntry) { return capture(async () => (await this.service()).audit(entry)); }
   async listAudit(limit: number, before: number | null) { return capture(async () => (await this.service()).listAudit(limit, before)); }
   async retireGroup(id: string) { return capture(async () => (await this.service()).retireGroup(id)); }
+  async addRecurringUser(userId: string) { return capture(async () => (await this.service()).addRecurringUser(userId)); }
+  async removeRecurringUser(userId: string) { return capture(async () => (await this.service()).removeRecurringUser(userId)); }
+  async listRecurringUsers() { return capture(async () => (await this.service()).listRecurringUsers()); }
   async setInvite(code: string, id: string) { return capture(async () => (await this.service()).setInvite(code, id)); }
   async lookupInvite(code: string) { return capture(async () => (await this.service()).lookupInvite(code)); }
   async forgetGroup(id: string, code: string | null) { return capture(async () => (await this.service()).forgetGroup(id, code)); }
@@ -155,6 +158,9 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async addSpendingSubcategory(raw: { label?: unknown; parentId?: unknown }) { return capture(async () => (await this.spending()).addSubcategory(raw)); }
   async removeSpendingSubcategory(id: string) { return capture(async () => (await this.spending()).removeSubcategory(id)); }
   async setSpendingEssentials(raw: unknown) { return capture(async () => (await this.spending()).setEssentials(raw)); }
+  async addRecurringRule(raw: unknown, id: string, now: number) { return capture(async () => (await this.spending()).addRule(raw, id, now)); }
+  async removeRecurringRule(id: string) { return capture(async () => (await this.spending()).removeRule(id)); }
+  async runRecurring(now: number) { return capture(async () => (await this.spending()).runRecurring(now)); }
 
   // ----- direct-message inbox -----
   async listConversations() { return capture(async () => (await this.service()).inbox.list()); }

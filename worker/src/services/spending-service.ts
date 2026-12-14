@@ -5,7 +5,8 @@ import {
   type EssentialOverride,
   type PersonalSubcategory,
 } from "../../../shared/spending-categories";
-import { DAY_MS, isEntryDateLocked, isoDateToMs, validateEntryDate, type DateWindow } from "../../../shared/time";
+import { dueDates, MAX_RECURRING_RULES, validateRecurringInput, type RecurringRule } from "../../../shared/recurring";
+import { addDays, DAY_MS, isEntryDateLocked, isoDateToMs, toIsoDate, validateEntryDate, type DateWindow } from "../../../shared/time";
 import { badRequest, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 
@@ -17,6 +18,7 @@ import type { EncryptedStore } from "../storage/encrypted-store";
  * - `checkin:<date>`          check-ins ("No counted spending today")
  * - `spendcats`               personal subcategories (one list)
  * - `essentials`              the private essential/non-essential override
+ * - `rule:<ruleId>`           recurring spending rules; their entries use the id `<ruleId>-<date>`
  */
 /** A user's spending and check-ins for a date range (shared/spending.ts `DayLedger`). */
 export interface SpendingLedger {
@@ -27,6 +29,7 @@ export interface SpendingLedger {
 export interface SpendingSetup {
   subcategories: PersonalSubcategory[];
   essentials: EssentialOverride;
+  rules: RecurringRule[];
 }
 
 /** Longest date range one listing may cover. */
@@ -99,7 +102,11 @@ export class SpendingService {
   // ----- personal subcategories and the essential override -----
 
   async setup(): Promise<SpendingSetup> {
-    return { subcategories: await this.subcategories(), essentials: (await this.store.get<EssentialOverride>("essentials")) ?? {} };
+    return {
+      subcategories: await this.subcategories(),
+      essentials: (await this.store.get<EssentialOverride>("essentials")) ?? {},
+      rules: await this.rules(),
+    };
   }
 
   private async subcategories(): Promise<PersonalSubcategory[]> {
@@ -126,6 +133,55 @@ export class SpendingService {
     if (!v.ok) throw badRequest(v.error);
     await this.store.put("essentials", v.value);
     return v.value;
+  }
+
+  // ----- recurring rules -----
+
+  private async rules(): Promise<RecurringRule[]> {
+    return (await this.store.list<RecurringRule>({ prefix: "rule:" })).map(([, r]) => r).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** Saves the rule and creates its entry right away if it is due today. */
+  async addRule(raw: unknown, id: string, now: number): Promise<RecurringRule> {
+    await this.requireActive();
+    if ((await this.rules()).length >= MAX_RECURRING_RULES) throw badRequest(`You can have at most ${MAX_RECURRING_RULES} repeating entries`);
+    const v = validateRecurringInput(raw, toIsoDate(now), await this.subcategories());
+    if (!v.ok) throw badRequest(v.error);
+    const rule: RecurringRule = { id, ...v.value, createdAt: now, doneThrough: addDays(v.value.startDate, -1) };
+    await this.store.put(`rule:${id}`, rule);
+    await this.runRecurring(now);
+    return (await this.store.get<RecurringRule>(`rule:${id}`)) ?? rule;
+  }
+
+  /** Stops future entries; ones already created stay. */
+  async removeRule(id: string): Promise<void> {
+    if (!(await this.store.get(`rule:${id}`))) throw notFound("Repeating entry not found");
+    await this.store.delete(`rule:${id}`);
+  }
+
+  /**
+   * Creates every entry due up to today (UTC) that hasn't been created yet. Idempotent: entry
+   * ids are derived from the rule and date, and each rule remembers how far it has run, so a
+   * rerun or a crash part-way never duplicates, and a deleted entry is not brought back.
+   */
+  async runRecurring(now: number): Promise<{ created: number; rules: number }> {
+    if (!(await this.isActive())) return { created: 0, rules: 0 };
+    const today = toIsoDate(now);
+    const rules = await this.rules();
+    let created = 0;
+    for (const rule of rules) {
+      if (rule.doneThrough >= today) continue;
+      for (const date of dueDates(rule.schedule, addDays(rule.doneThrough, 1), today)) {
+        const id = `${rule.id}-${date}`;
+        if (await this.store.get(entryKey(date, id))) continue;
+        const { schedule: _s, startDate: _d, doneThrough: _t, id: _id, createdAt: _c, ...details } = rule;
+        const entry: SpendingEntry = { id, ...details, date, createdAt: now, recurringRuleId: rule.id };
+        await this.store.put(entryKey(date, id), entry);
+        created++;
+      }
+      await this.store.put(`rule:${rule.id}`, { ...rule, doneThrough: today } satisfies RecurringRule);
+    }
+    return { created, rules: rules.length };
   }
 }
 

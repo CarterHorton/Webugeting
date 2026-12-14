@@ -33,8 +33,8 @@ Shared business rules (money, dates and weeks, rankings, validation, privacy fil
 
 | Object | Instances | Holds |
 |---|---|---|
-| `RegistryDO` | 1 (`"global"`) | username → userId, email blind index → userId, Google blind index → userId, invite code → groupId, list of groups the cron visits. Single-threaded, so uniqueness checks are atomic. |
-| `UserDO` | one per user | profile, encrypted email, password hash, privacy settings, login lockout state, the user's private copy of every entry, list of their groups, friends / requests / blocks / challenge invites (`SocialService`), DM inbox with unread counts, personal budgeting (`SpendingService`: spending ledger, check-ins, personal subcategories, essential override) |
+| `RegistryDO` | 1 (`"global"`) | username → userId, email blind index → userId, Google blind index → userId, invite code → groupId, list of groups and users with recurring spending the cron visits. Single-threaded, so uniqueness checks are atomic. |
+| `UserDO` | one per user | profile, encrypted email, password hash, privacy settings, login lockout state, the user's private copy of every entry, list of their groups, friends / requests / blocks / challenge invites (`SocialService`), DM inbox with unread counts, personal budgeting (`SpendingService`: spending ledger, check-ins, recurring rules, personal subcategories, essential override) |
 | `GroupDO` | one per challenge | metadata, members, custom categories, entries shared with the group, weekly snapshots and final results, chat messages, live chat WebSockets (Hibernation API) |
 | `GlobalStatsDO` | 1 | per-day, per-category totals (no user ids) and the published top 5 |
 | `DirectChatDO` | one per pair of users (name `dm:<lowId>:<highId>`) | the pair's direct messages and their open WebSockets (receive-only) |
@@ -44,6 +44,7 @@ DO classes in `worker/src/durable.ts` are thin adapters. All logic is in `worker
 ## Key flows
 
 - **Log earnings:** browser → `POST /api/me/entries` → Worker validates → each selected `GroupDO.addEntry` (checks membership, dates, categories) → `UserDO.addEntry` (private copy, with the groups that accepted it) → `GlobalStatsDO.record` (only if shared with a group).
+- **Personal budgeting:** `/api/me/spending/*`, `/api/me/check-ins` → `UserDO` (`SpendingService`) only; spending never reaches groups, profiles or global stats. The monthly overview is computed in the browser (`web/src/lib/budget.ts`). Recurring rules list the user in `RegistryDO` (`recurring:<userId>`); the daily cron calls `UserDO.runRecurring` for each, which creates due entries idempotently.
 - **Weekly leaderboard:** cron `0 9 * * *` → for each active group `GroupDO.tick(now)` publishes every week whose Sunday 09:00 UTC has passed (idempotent, catches up after missed runs) and archives ended groups → opted-in members get an email with the week's leader.
 - **Friends:** a friendship is stored on *both* users' `UserDO`s. The Worker runs the two-sided steps in `services/friend-flows.ts` (request → receive, accept → confirm, block → sever); each side checks its own state, so only your own object decides who you've blocked. A request to someone who blocked you is dropped silently.
 - **Onboarding:** `/api/me/onboarding/*` → `UserDO` validates each step with `shared/onboarding.ts`, stores answers under the encrypted `hustle` key and progress and appearance on the profile record (design: `docs/ONBOARDING.md`).

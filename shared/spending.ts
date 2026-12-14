@@ -31,15 +31,24 @@ export function validateSpendingInput(
   now: number,
   subcategories: readonly PersonalSubcategory[],
 ): Result<SpendingInput> {
+  const details = validateSpendingDetails(raw, subcategories);
+  if (!details.ok) return details;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.date !== "string") return err("Invalid date");
+  const date = validateEntryDate(r.date, now);
+  if (!date.ok) return date;
+  const { amountCents, ...rest } = details.value;
+  return ok({ amountCents, date: date.value, ...rest });
+}
+
+/** Everything about a spending entry except its date (shared with recurring rules). */
+export function validateSpendingDetails(raw: unknown, subcategories: readonly PersonalSubcategory[]): Result<Omit<SpendingInput, "date">> {
   if (!raw || typeof raw !== "object") return err("Invalid entry");
   const r = raw as Record<string, unknown>;
   const amount = validateAmountCents(r.amountCents);
   if (!amount.ok) return amount;
   if (!isSpendingCategoryId(r.categoryId)) return err("Unknown category");
   const categoryId = r.categoryId;
-  if (typeof r.date !== "string") return err("Invalid date");
-  const date = validateEntryDate(r.date, now);
-  if (!date.ok) return date;
   let subcategoryId: string | undefined;
   if (r.subcategoryId !== undefined && r.subcategoryId !== null && r.subcategoryId !== "") {
     const sub = subcategories.find((s) => s.id === r.subcategoryId);
@@ -48,14 +57,7 @@ export function validateSpendingInput(
   }
   const note = typeof r.note === "string" ? r.note.trim() : "";
   if (note.length > NOTE_MAX) return err(`Notes are limited to ${NOTE_MAX} characters`);
-  return ok({
-    amountCents: amount.value,
-    date: date.value,
-    categoryId,
-    ...(subcategoryId ? { subcategoryId } : {}),
-    note,
-    shared: r.shared === true,
-  });
+  return ok({ amountCents: amount.value, categoryId, ...(subcategoryId ? { subcategoryId } : {}), note, shared: r.shared === true });
 }
 
 /** "No counted spending today": one per date per user, covering every challenge. */

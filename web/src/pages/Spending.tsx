@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import type { CheckIn, SpendingEntry } from "../../../shared/spending";
 import { isIncomeEntry } from "../../../shared/income";
+import type { RecurringRule } from "../../../shared/recurring";
 import type { PrivateEntry } from "../../../shared/types";
 import {
   countsAsEssential,
@@ -21,6 +22,7 @@ import { localToday, percentOf } from "../lib/stats";
 export interface Setup {
   subcategories: PersonalSubcategory[];
   essentials: EssentialOverride;
+  rules: RecurringRule[];
 }
 
 /** Personal budgeting: log spending fast and see the month (docs/BUDGET_CHALLENGE.md §10). */
@@ -30,7 +32,7 @@ export function Spending() {
   const [entries, setEntries] = useState<SpendingEntry[]>([]);
   const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
   const [earnings, setEarnings] = useState<PrivateEntry[]>([]);
-  const [setup, setSetup] = useState<Setup>({ subcategories: [], essentials: {} });
+  const [setup, setSetup] = useState<Setup>({ subcategories: [], essentials: {}, rules: [] });
   const [loadError, setLoadError] = useState("");
 
   const load = useCallback(async () => {
@@ -119,6 +121,7 @@ export function Spending() {
                   <td>
                     {spendingCategoryLabel(e.categoryId)}
                     {subLabel(e.subcategoryId) && <span className="muted small"> · {subLabel(e.subcategoryId)}</span>}
+                    {e.recurringRuleId && <span className="muted small"> (repeating)</span>}
                   </td>
                   <td>{e.note}</td>
                   <td className="num">{formatCents(e.amountCents)}</td>
@@ -160,6 +163,15 @@ export function Spending() {
           </ul>
         </section>
       )}
+
+      <RecurringRules
+        rules={setup.rules}
+        onChange={(rules) => {
+          setSetup((prev) => ({ ...prev, rules }));
+          // A new rule that is due today has already created today's entry.
+          void load();
+        }}
+      />
 
       <CategorySettings setup={setup} onChange={setSetup} />
     </>
@@ -495,6 +507,119 @@ export function CategorySettings({ setup, onChange }: { setup: Setup; onChange: 
           </label>
         ))}
       </fieldset>
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function describeRule(r: RecurringRule): string {
+  const when = r.schedule.every === "month" ? `monthly on day ${r.schedule.day}` : `every ${WEEKDAYS[r.schedule.weekday]}`;
+  return `${formatCents(r.amountCents)} ${spendingCategoryLabel(r.categoryId)}, ${when}`;
+}
+
+/** Repeating spending (rent, subscriptions). The daily job logs them; they never count as a logged day. */
+export function RecurringRules({ rules, onChange }: { rules: readonly RecurringRule[]; onChange: (next: RecurringRule[]) => void }) {
+  const [amount, setAmount] = useState("");
+  const [categoryId, setCategoryId] = useState<SpendingCategoryId>("housing");
+  const [every, setEvery] = useState<"month" | "week">("month");
+  const [on, setOn] = useState("1");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const parsed = parseDollarsToCents(amount);
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (!parsed.ok) return;
+    setError("");
+    const schedule = every === "month" ? { every, day: Number(on) } : { every, weekday: Number(on) };
+    try {
+      const rule = await api<RecurringRule>("/me/spending/rules", { body: { amountCents: parsed.value, categoryId, schedule, note } });
+      onChange([...rules, rule]);
+      setAmount("");
+      setNote("");
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function remove(id: string) {
+    setError("");
+    try {
+      await api(`/me/spending/rules/${id}`, { method: "DELETE" });
+      onChange(rules.filter((r) => r.id !== id));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Repeating spending</h2>
+      <p className="muted small">Logged automatically each time it's due. They count as spending, but don't count as a day you logged.</p>
+      {rules.length > 0 && (
+        <ul className="list">
+          {rules.map((r) => (
+            <li key={r.id}>
+              {describeRule(r)} {r.note && <span className="muted">{r.note}</span>}{" "}
+              <button type="button" className="link danger" onClick={() => remove(r.id)} aria-label={`Remove ${r.note || describeRule(r)}`}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add} className="row">
+        <label>
+          Amount
+          <span className="amount">
+            <span aria-hidden="true">$</span>
+            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" aria-label="Repeating amount" />
+          </span>
+        </label>
+        <label>
+          Category
+          <select value={categoryId} onChange={(e) => setCategoryId(e.target.value as SpendingCategoryId)}>
+            {SPENDING_CATEGORIES.map((c) => (
+              <option key={c.id} value={c.id}>{c.label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Repeats
+          <select
+            value={every}
+            onChange={(e) => {
+              const next = e.target.value as "month" | "week";
+              setEvery(next);
+              setOn("1");
+            }}
+          >
+            <option value="month">Monthly</option>
+            <option value="week">Weekly</option>
+          </select>
+        </label>
+        <label>
+          On
+          {every === "month" ? (
+            <select value={on} onChange={(e) => setOn(e.target.value)}>
+              {Array.from({ length: 31 }, (_, i) => (
+                <option key={i + 1} value={String(i + 1)}>Day {i + 1}</option>
+              ))}
+            </select>
+          ) : (
+            <select value={on} onChange={(e) => setOn(e.target.value)}>
+              {WEEKDAYS.map((d, i) => (
+                <option key={d} value={String(i)}>{d}</option>
+              ))}
+            </select>
+          )}
+        </label>
+        <label className="grow">
+          Note <span className="muted small">(optional)</span>
+          <input value={note} maxLength={NOTE_MAX} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Rent" />
+        </label>
+        <button type="submit" disabled={!parsed.ok}>Add repeating entry</button>
+      </form>
       {error && <p className="error">{error}</p>}
     </section>
   );

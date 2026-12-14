@@ -4,8 +4,8 @@ import type { TickResult } from "./services/group-service";
 
 /**
  * Daily job (cron "0 9 * * *" = 09:00 UTC). On Sundays the group ticks publish
- * the week that just ended; every day they archive groups that have ended, and
- * the global top-5 categories are refreshed.
+ * the week that just ended; every day they archive groups that have ended, the
+ * global top-5 categories are refreshed, and due recurring spending entries are created.
  *
  * Dependencies are injected so the orchestration is unit-testable.
  */
@@ -17,6 +17,10 @@ export interface CronDeps {
   getNotificationEmail(userId: string): Promise<{ email: string; username: string } | null>;
   sendEmail(msg: EmailMessage): Promise<void>;
   groupUrl(groupId: string): string;
+  /** Users with recurring spending rules, and creating their due entries (services/spending-service.ts). */
+  listRecurringUsers(): Promise<string[]>;
+  runRecurring(userId: string, now: number): Promise<{ created: number; rules: number }>;
+  forgetRecurringUser(userId: string): Promise<void>;
 }
 
 export interface CronReport {
@@ -24,11 +28,29 @@ export interface CronReport {
   snapshotsPublished: number;
   emailsSent: number;
   groupsRetired: number;
+  recurringCreated: number;
   errors: string[];
 }
 
 export async function runDaily(deps: CronDeps, now: number): Promise<CronReport> {
-  const report: CronReport = { groupsTicked: 0, snapshotsPublished: 0, emailsSent: 0, groupsRetired: 0, errors: [] };
+  const report: CronReport = { groupsTicked: 0, snapshotsPublished: 0, emailsSent: 0, groupsRetired: 0, recurringCreated: 0, errors: [] };
+
+  // Recurring spending first, so anything published today already includes it. Idempotent and
+  // catches up after missed runs (each rule remembers how far it has run).
+  try {
+    for (const userId of await deps.listRecurringUsers()) {
+      try {
+        const r = await deps.runRecurring(userId, now);
+        report.recurringCreated += r.created;
+        // No rules left (all removed, or the account was deleted): stop visiting this user.
+        if (r.rules === 0) await deps.forgetRecurringUser(userId);
+      } catch (e) {
+        report.errors.push(`recurring ${userId}: ${String(e)}`);
+      }
+    }
+  } catch (e) {
+    report.errors.push(`recurring: ${String(e)}`);
+  }
 
   try {
     await deps.publishGlobal(now);

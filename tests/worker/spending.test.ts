@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { AppError } from "../../worker/src/errors";
 import { INCOME_CATEGORY_ID } from "../../shared/income";
+import { spendingByDay } from "../../shared/spending";
+import { runDaily } from "../../worker/src/cron";
 import { GroupService } from "../../worker/src/services/group-service";
+import { RegistryService } from "../../worker/src/services/registry-service";
 import { SpendingService } from "../../worker/src/services/spending-service";
 import { UserService } from "../../worker/src/services/user-service";
 import { makeStore, type MemoryStorage } from "./helpers";
@@ -100,5 +103,97 @@ describe("job / other income stays private", () => {
     const owner = { userId: "u1", username: "alice" };
     await g.create({ id: "g1", name: "Winter", description: "", startDate: "2026-12-13", endDate: "2027-01-10", inviteCode: "invite-code-1", owner, now });
     await expectAppError(g.addEntry(owner, job, now), 400);
+  });
+});
+
+describe("recurring spending", () => {
+  let s: SpendingService;
+  beforeEach(async () => {
+    s = new SpendingService((await makeStore("recur")).store);
+  });
+  const rent = { amountCents: 120_000, categoryId: "housing", note: "Rent", schedule: { every: "month", day: 1 } };
+  const dec31 = Date.parse("2026-12-31T09:00:00Z");
+  const jan1 = Date.parse("2027-01-01T09:00:00Z");
+  const winter = { startDate: "2026-12-01", endDate: "2027-04-01" };
+
+  it("creates due entries marked with their rule, once, catching up after missed runs", async () => {
+    const rule = await s.addRule(rent, "rule-rent-001", now);
+    expect(rule).toMatchObject({ id: "rule-rent-001", startDate: "2026-12-14", schedule: { every: "month", day: 1 } });
+    expect(await s.runRecurring(dec31)).toEqual({ created: 0, rules: 1 });
+
+    // The cron missed January 1st to March 2nd entirely.
+    expect(await s.runRecurring(Date.parse("2027-03-02T09:00:00Z"))).toEqual({ created: 3, rules: 1 });
+    expect(await s.runRecurring(Date.parse("2027-03-02T09:00:00Z"))).toEqual({ created: 0, rules: 1 });
+    const { entries } = await s.ledger(winter);
+    expect(entries.map((e) => [e.date, e.amountCents, e.categoryId, e.recurringRuleId])).toEqual([
+      ["2027-03-01", 120_000, "housing", "rule-rent-001"],
+      ["2027-02-01", 120_000, "housing", "rule-rent-001"],
+      ["2027-01-01", 120_000, "housing", "rule-rent-001"],
+    ]);
+  });
+
+  it("creates today's entry right away when the rule is due today", async () => {
+    await s.addRule({ ...rent, schedule: { every: "month", day: 14 } }, "rule-today-01", now);
+    expect((await s.ledger(winter)).entries.map((e) => e.date)).toEqual(["2026-12-14"]);
+  });
+
+  it("never makes a day logged, but still counts as spending", async () => {
+    await s.addRule({ amountCents: 1_599, categoryId: "subscriptions", schedule: { every: "month", day: 1 } }, "rule-subs-001", now);
+    await s.runRecurring(jan1);
+    const [day] = spendingByDay(await s.ledger(winter), ["subscriptions"], { startDate: "2027-01-01", endDate: "2027-01-02" });
+    expect(day).toEqual({ date: "2027-01-01", countingCents: 1_599, logged: false, checkedIn: false, noSpend: false });
+  });
+
+  it("doesn't bring back an entry the user deleted, and stops when the rule is removed", async () => {
+    await s.addRule(rent, "rule-rent-001", now);
+    await s.runRecurring(jan1);
+    await s.deleteEntry("2027-01-01", "rule-rent-001-2027-01-01", jan1);
+    await s.runRecurring(jan1 + 3_600_000);
+    expect((await s.ledger(winter)).entries).toEqual([]);
+
+    await s.removeRule("rule-rent-001");
+    expect((await s.setup()).rules).toEqual([]);
+    expect(await s.runRecurring(Date.parse("2027-02-01T09:00:00Z"))).toEqual({ created: 0, rules: 0 });
+  });
+
+  it("validates rules", async () => {
+    await expectAppError(s.addRule({ ...rent, schedule: { every: "month", day: 0 } }, "rule-bad-0001", now), 400);
+    await expectAppError(s.removeRule("rule-missing1"), 404);
+  });
+});
+
+describe("the daily job's recurring index", () => {
+  it("lists the users with repeating entries", async () => {
+    const r = new RegistryService((await makeStore("reg")).store);
+    await r.addRecurringUser("u1");
+    await r.addRecurringUser("u2");
+    await r.addRecurringUser("u1");
+    await r.removeRecurringUser("u2");
+    expect(await r.listRecurringUsers()).toEqual(["u1"]);
+  });
+
+  it("creates due entries for every listed user, drops users with no rules left, and isolates failures", async () => {
+    const forgotten: string[] = [];
+    const report = await runDaily(
+      {
+        publishGlobal: async () => {},
+        listActiveGroups: async () => [],
+        tickGroup: async () => ({ name: "", published: null, memberIds: [], done: false }),
+        retireGroup: async () => {},
+        getNotificationEmail: async () => null,
+        sendEmail: async () => {},
+        groupUrl: () => "",
+        listRecurringUsers: async () => ["u1", "u2", "u3"],
+        runRecurring: async (userId) => {
+          if (userId === "u3") throw new Error("boom");
+          return userId === "u1" ? { created: 2, rules: 1 } : { created: 0, rules: 0 };
+        },
+        forgetRecurringUser: async (userId) => void forgotten.push(userId),
+      },
+      now,
+    );
+    expect(report.recurringCreated).toBe(2);
+    expect(forgotten).toEqual(["u2"]);
+    expect(report.errors).toHaveLength(1);
   });
 });

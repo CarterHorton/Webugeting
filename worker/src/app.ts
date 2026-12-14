@@ -602,6 +602,22 @@ router.on("PUT", "/api/me/spending/essentials", async (ctx) => {
   return json(await unwrap(userObj(ctx.env, s.userId).setSpendingEssentials(await readJson(ctx.request))));
 });
 
+/** Recurring spending: saved on the user, who is then listed for the daily job (worker/src/cron.ts). */
+router.on("POST", "/api/me/spending/rules", async (ctx) => {
+  const s = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  // Listed first: if saving the rule fails, the daily job finds no rules and unlists the user.
+  await unwrap(registry(ctx.env).addRecurringUser(s.userId));
+  const rule = await unwrap(userObj(ctx.env, s.userId).addRecurringRule(body, randomId(), ctx.now));
+  return json(rule, { status: 201 });
+});
+
+router.on("DELETE", "/api/me/spending/rules/:id", async (ctx, params) => {
+  const s = await requireSession(ctx);
+  await unwrap(userObj(ctx.env, s.userId).removeRecurringRule(requireId(params, "id")));
+  return json({ ok: true });
+});
+
 // ----- reporting chat messages (shared/reports.ts) -----
 
 /**

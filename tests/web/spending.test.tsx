@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpendingEntry } from "../../shared/spending";
-import { CategorySettings, CheckInButton, IncomeForm, MonthlyOverview, SpendingForm } from "../../web/src/pages/Spending";
+import { CategorySettings, CheckInButton, IncomeForm, MonthlyOverview, RecurringRules, SpendingForm } from "../../web/src/pages/Spending";
+import type { RecurringRule } from "../../shared/recurring";
 import { monthlyOverview } from "../../web/src/lib/budget";
 import { MemoryRouter } from "react-router-dom";
 import type { Me } from "../../shared/types";
@@ -129,11 +130,11 @@ describe("CategorySettings", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(created), { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
     const onChange = vi.fn();
-    render(<CategorySettings setup={{ subcategories: [], essentials: {} }} onChange={onChange} />);
+    render(<CategorySettings setup={{ subcategories: [], essentials: {}, rules: [] }} onChange={onChange} />);
     fireEvent.change(screen.getByLabelText("New subcategory"), { target: { value: "Gym" } });
     fireEvent.change(screen.getByLabelText("Under"), { target: { value: "healthcare" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [created], essentials: {} }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [created], essentials: {}, rules: [] }));
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(JSON.parse(String(init.body))).toEqual({ label: "Gym", parentId: "healthcare" });
   });
@@ -142,9 +143,9 @@ describe("CategorySettings", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ healthcare: false }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const onChange = vi.fn();
-    render(<CategorySettings setup={{ subcategories: [], essentials: {} }} onChange={onChange} />);
+    render(<CategorySettings setup={{ subcategories: [], essentials: {}, rules: [] }} onChange={onChange} />);
     fireEvent.click(screen.getByRole("checkbox", { name: "Healthcare" }));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [], essentials: { healthcare: false } }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [], essentials: { healthcare: false }, rules: [] }));
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/me/spending/essentials");
     expect(JSON.parse(String(init.body))).toEqual({ healthcare: false });
@@ -226,5 +227,41 @@ describe("the hustle dashboard", () => {
     expect(await screen.findByText("Delivery & Rideshare", { selector: "td" })).toBeTruthy();
     expect(screen.queryByText(/2,500\.00/)).toBeNull();
     expect(screen.queryByText(/2,512\.34/)).toBeNull();
+  });
+});
+
+describe("RecurringRules", () => {
+  const rent: RecurringRule = {
+    id: "rule-rent-001", amountCents: 120_000, categoryId: "housing", note: "Rent", shared: false,
+    schedule: { every: "month", day: 1 }, startDate: "2026-12-14", createdAt: 1, doneThrough: "2026-12-14",
+  };
+
+  it("lists rules in plain words and removes them", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = vi.fn();
+    render(<RecurringRules rules={[rent]} onChange={onChange} />);
+    expect(screen.getByText(/\$1,200\.00 Housing, monthly on day 1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Rent" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith([]));
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/me/spending/rules/rule-rent-001");
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("adds a weekly rule", async () => {
+    const created = { ...rent, id: "rule-gym-0001", amountCents: 1_500, categoryId: "hobbies", note: "", schedule: { every: "week", weekday: 5 } };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(created), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = vi.fn();
+    render(<RecurringRules rules={[]} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText("Repeating amount"), { target: { value: "15" } });
+    fireEvent.change(screen.getByLabelText("Category"), { target: { value: "hobbies" } });
+    fireEvent.change(screen.getByLabelText("Repeats"), { target: { value: "week" } });
+    fireEvent.change(screen.getByLabelText("On"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add repeating entry" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith([created]));
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toMatchObject({ amountCents: 1_500, categoryId: "hobbies", schedule: { every: "week", weekday: 5 } });
   });
 });
