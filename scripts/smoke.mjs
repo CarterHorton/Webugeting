@@ -219,8 +219,10 @@ check("DM arrives live over websocket", dmLive.includes("live dm"), dmLive);
 const cron = await fetch(`${BASE}/__scheduled?cron=0+9+*+*+*`);
 check("cron trigger (needs --test-scheduled)", cron.ok);
 r = await anon("/global/top-categories");
-check("global top categories published", r.data?.updatedAt && r.data.top.length > 0, JSON.stringify(r.data));
-check("private-only entries stay out of global stats", !r.data?.top?.some((c) => c.categoryId === "tutoring"), JSON.stringify(r.data));
+// A handful of smoke entries is far below the privacy floor (MIN_GLOBAL_ENTRIES), so the run
+// publishes but must not reveal any category totals yet.
+check("global top categories published", Boolean(r.data?.updatedAt), JSON.stringify(r.data));
+check("global top categories held back below the privacy floor", Array.isArray(r.data?.top) && r.data.top.length === 0, JSON.stringify(r.data));
 
 // ----- account deletion -----
 const d = client();

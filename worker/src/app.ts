@@ -505,7 +505,7 @@ router.on("POST", "/api/me/entries", async (ctx) => {
   const entry: PrivateEntry = { id, ...v.value, groupIds: accepted, createdAt: ctx.now };
   await unwrap(userObj(env, s.userId).addEntry(entry));
   // Private entries stay private: only entries shared with a group feed the (anonymous) global stats.
-  if (accepted.length > 0) await unwrap(globalStats(env).record(entry.categoryId, globalContributionCents(entry), entry.date));
+  if (accepted.length > 0) await unwrap(globalStats(env).record(entry.categoryId, globalContributionCents(entry), entry.date, 1));
   return json({ entry, errors }, { status: 201 });
 });
 
@@ -515,7 +515,7 @@ router.on("DELETE", "/api/me/entries/:id", async (ctx, params) => {
   const id = requireId(params, "id");
   const entry = await unwrap(userObj(env, s.userId).deleteEntry(id, ctx.now));
   for (const gid of entry.groupIds) await unwrap(groupObj(env, gid).removeEntry(s.userId, id, ctx.now));
-  if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalContributionCents(entry), entry.date));
+  if (entry.groupIds.length > 0) await unwrap(globalStats(env).record(entry.categoryId, -globalContributionCents(entry), entry.date, -1));
   return json({ ok: true });
 });
 

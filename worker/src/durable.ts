@@ -197,8 +197,8 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   private deletionPorts(userId: string): DeletionPorts {
     const env = this.env;
     return {
-      subtractGlobal: async (categoryId, date, cents) =>
-        void (await unwrap(env.GLOBAL_STATS.get(env.GLOBAL_STATS.idFromName("global")).record(categoryId, -cents, date))),
+      subtractGlobal: async (categoryId, date, cents, entries) =>
+        void (await unwrap(env.GLOBAL_STATS.get(env.GLOBAL_STATS.idFromName("global")).record(categoryId, -cents, date, -entries))),
       purgeGroup: async (groupId) => {
         const r = await unwrap(env.GROUPS.get(env.GROUPS.idFromName(groupId)).purgeUser(userId));
         if (r.empty) await unwrap(this.registry().forgetGroup(groupId, r.inviteCode));
@@ -283,7 +283,7 @@ export class GlobalStatsDO extends EncryptedDurableObject<GlobalStatsService> {
   protected build(store: EncryptedStore) {
     return new GlobalStatsService(store);
   }
-  async record(cat: string, cents: number, date: string) { return capture(async () => (await this.service()).record(cat, cents, date)); }
+  async record(cat: string, cents: number, date: string, entries: number) { return capture(async () => (await this.service()).record(cat, cents, date, entries)); }
   async publish(now: number) { return capture(async () => (await this.service()).publish(now)); }
   async get() { return capture(async () => (await this.service()).get()); }
 }

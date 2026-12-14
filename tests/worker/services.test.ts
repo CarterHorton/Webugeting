@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../worker/src/errors";
-import { GlobalStatsService } from "../../worker/src/services/global-stats-service";
+import { GlobalStatsService, MIN_GLOBAL_ENTRIES } from "../../worker/src/services/global-stats-service";
 import { INITIAL_LOGIN_STATE, isClientLocked, isLocked, LOCK_MS, MAX_FAILURES, MAX_TRACKED_CLIENTS, nextLoginState, recordAttempt, type LoginBook } from "../../worker/src/services/lockout";
 import { RegistryService } from "../../worker/src/services/registry-service";
 import { UserService } from "../../worker/src/services/user-service";
@@ -157,11 +157,12 @@ describe("GlobalStatsService", () => {
   it("publishes the top five categories over the trailing 30 days, anonymously", async () => {
     const { raw, store } = await makeStore();
     const g = new GlobalStatsService(store);
-    await g.record("delivery", 500, "2026-12-07");
-    await g.record("c-snow-shoveling", 900, "2026-12-07"); // custom -> "other"
-    await g.record("food", 100, "2026-10-01"); // outside the window
-    await g.record("reselling", 300, "2026-12-01");
-    await g.record("reselling", -300, "2026-12-01"); // entry deleted
+    await g.record("delivery", 500, "2026-12-07", 1);
+    await g.record("c-snow-shoveling", 900, "2026-12-07", 1); // custom -> "other"
+    await g.record("food", 100, "2026-10-01", 1); // outside the window
+    await g.record("reselling", 300, "2026-12-01", 1);
+    await g.record("reselling", -300, "2026-12-01", -1); // entry deleted
+    await g.record("tutoring", 0, "2026-12-02", MIN_GLOBAL_ENTRIES - 2); // break-even entries: counted, add no money
     const stats = await g.publish(at("2026-12-08T09:00:00Z"));
     expect(stats.top).toEqual([
       { categoryId: "other", totalCents: 900 },
@@ -169,6 +170,27 @@ describe("GlobalStatsService", () => {
     ]);
     expect(await g.get()).toEqual(stats);
     expect(raw.data.has("day:2026-10-01")).toBe(false); // pruned after 60 days
+    expect(raw.data.has("count:2026-10-01")).toBe(false);
+  });
+
+  it("keeps the top five private until the window holds enough shared entries to hide any one person", async () => {
+    const g = new GlobalStatsService((await makeStore()).store);
+    await g.record("delivery", 64000, "2026-12-07", 1);
+    await g.record("tutoring", 0, "2026-12-07", MIN_GLOBAL_ENTRIES - 2);
+    await g.record("food", 100, "2026-10-01", 50); // outside the window: doesn't count toward the floor
+    const early = await g.publish(at("2026-12-08T09:00:00Z"));
+    expect(early.top).toEqual([]);
+    expect(early.updatedAt).not.toBeNull();
+    expect(JSON.stringify(early)).not.toMatch(/64000|delivery/);
+
+    await g.record("delivery", 100, "2026-12-08", 1);
+    expect((await g.publish(at("2026-12-08T10:00:00Z"))).top[0]).toEqual({ categoryId: "delivery", totalCents: 64100 });
+  });
+
+  it("never serves a top five saved before the privacy floor existed", async () => {
+    const { store } = await makeStore();
+    await store.put("published", { updatedAt: 1, windowDays: 30, top: [{ categoryId: "delivery", totalCents: 64000 }] });
+    expect((await new GlobalStatsService(store).get()).top).toEqual([]);
   });
 
   it("returns an empty board before the first publish", async () => {

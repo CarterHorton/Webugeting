@@ -22,7 +22,7 @@ export function checkDeletionConfirmation(body: Record<string, unknown>, usernam
  */
 export type DeletionStep =
   /** Take their shared earnings back out of the anonymous app-wide totals. */
-  | { kind: "global"; categoryId: string; date: string; cents: number }
+  | { kind: "global"; categoryId: string; date: string; cents: number; entries?: number }
   /** Remove them from a group (entries, chat, leaderboards); deletes the group if they were the last member. */
   | { kind: "group"; groupId: string }
   /** Remove them from another user's friends, requests, blocks, invites and inbox. */
@@ -47,17 +47,19 @@ export function planDeletion(input: DeletionInput): DeletionStep[] {
 
   // Only shared entries were ever counted, and days older than RETAIN_DAYS are already gone.
   const oldest = addDays(input.today, -RETAIN_DAYS);
-  const totals = new Map<string, number>();
+  // Every shared entry was counted toward the privacy floor, even one that added no money.
+  const totals = new Map<string, { cents: number; entries: number }>();
   for (const e of input.entries) {
     if (e.groupIds.length === 0 || e.date < oldest) continue;
-    const cents = globalContributionCents(e);
-    if (cents <= 0) continue;
     const key = `${e.date}|${e.categoryId}`;
-    totals.set(key, (totals.get(key) ?? 0) + cents);
+    const t = totals.get(key) ?? { cents: 0, entries: 0 };
+    t.cents += globalContributionCents(e);
+    t.entries += 1;
+    totals.set(key, t);
   }
-  for (const [key, cents] of totals) {
+  for (const [key, { cents, entries }] of totals) {
     const [date = "", categoryId = ""] = key.split("|");
-    steps.push({ kind: "global", categoryId, date, cents });
+    steps.push({ kind: "global", categoryId, date, cents, entries });
   }
 
   const groups = new Set([...input.groupIds, ...input.entries.flatMap((e) => e.groupIds)]);
@@ -68,7 +70,8 @@ export function planDeletion(input: DeletionInput): DeletionStep[] {
 }
 
 export interface DeletionPorts {
-  subtractGlobal(categoryId: string, date: string, cents: number): Promise<void>;
+  /** `entries` is 0 for a step planned before entries were counted. */
+  subtractGlobal(categoryId: string, date: string, cents: number, entries: number): Promise<void>;
   purgeGroup(groupId: string): Promise<void>;
   forgetPerson(userId: string): Promise<void>;
   deleteConversation(peerId: string): Promise<void>;
@@ -84,7 +87,7 @@ export async function runDeletionSteps(steps: readonly DeletionStep[], ports: De
   for (; i < steps.length && i < max; i++) {
     const step = steps[i] as DeletionStep;
     try {
-      if (step.kind === "global") await ports.subtractGlobal(step.categoryId, step.date, step.cents);
+      if (step.kind === "global") await ports.subtractGlobal(step.categoryId, step.date, step.cents, step.entries ?? 0);
       else if (step.kind === "group") await ports.purgeGroup(step.groupId);
       else if (step.kind === "person") await ports.forgetPerson(step.userId);
       else await ports.deleteConversation(step.peerId);

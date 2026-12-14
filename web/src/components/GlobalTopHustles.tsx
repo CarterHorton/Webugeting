@@ -16,7 +16,12 @@ export function GlobalTopHustles() {
     <section className="card">
       <h2>Top 5 most profitable side hustles</h2>
       {failed && <p className="error">Couldn't load the global leaderboard.</p>}
-      {stats && (
+      {stats && stats.top.length === 0 && (
+        <p className="muted">
+          This shows up once enough people have logged earnings to keep everyone's numbers anonymous.
+        </p>
+      )}
+      {stats && stats.top.length > 0 && (
         <>
           <CategoryBars data={stats.top} caption={`Across everyone on CachedOut, last ${stats.windowDays} days`} />
           <p className="muted small">

@@ -24,7 +24,7 @@ describe("planDeletion", () => {
         entry("e2", { amountCents: 500, expenseCents: 200 }), // same day+category: merged, profit only
         entry("e3", { groupIds: [] }), // private: never counted globally
         entry("e4", { date: "2026-09-01", groupIds: ["g-old"] }), // older than the retained window
-        entry("e5", { amountCents: 0, expenseCents: 50, categoryId: "tutoring" }), // a loss adds nothing
+        entry("e5", { amountCents: 0, expenseCents: 50, categoryId: "tutoring" }), // a loss adds no money, but was counted as an entry
       ],
       groupIds: ["g1", "g2"],
       connectedUserIds: ["u-friend", "u-blocker"],
@@ -32,7 +32,8 @@ describe("planDeletion", () => {
       today: "2026-12-09",
     });
     expect(steps).toEqual([
-      { kind: "global", categoryId: "delivery", date: "2026-12-08", cents: 1300 },
+      { kind: "global", categoryId: "delivery", date: "2026-12-08", cents: 1300, entries: 2 },
+      { kind: "global", categoryId: "tutoring", date: "2026-12-08", cents: 0, entries: 1 },
       { kind: "group", groupId: "g1" },
       { kind: "group", groupId: "g2" },
       { kind: "group", groupId: "g-old" }, // left long ago but still has their entry
