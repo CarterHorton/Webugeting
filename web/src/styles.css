@@ -635,3 +635,36 @@ main.wide { max-width: none; padding: 0; }
 .lp-foot nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 0.75rem; }
 .lp-foot nav a { color: var(--text-secondary); }
 .lp-foot .faint { font-size: 0.75rem; }
+
+/* ----- Budget bar (BudgetBar.tsx): share of budget used, % left as text. -----
+   Over budget the fill turns red, cracks at 100%, and the overflow breaks out of the track into
+   the lane's reserved end padding (--budget-overflow-max). The overflow is sized as a fraction of
+   that padding and positioned inside it, so it can never reach the value, the name or the next row.
+   .animate plays once (first sight, or worse than before); the reduce-motion rules above, and the
+   component itself, leave only the final broken state. */
+.budget-bar { --budget-overflow-max: 2.5rem; display: grid; grid-template-columns: minmax(80px, 1fr) auto; gap: 0.5rem; align-items: center; min-width: 9rem; }
+.budget-bar-lane { display: block; padding-inline-end: var(--budget-overflow-max); }
+.budget-bar-track { position: relative; display: block; height: 8px; background: var(--bar-track); border-radius: 4px; }
+.budget-bar-fill { display: block; height: 100%; background: var(--bar); border-radius: 4px; }
+.budget-bar-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.budget-bar-flag { margin-inline-start: 0.4rem; font-family: var(--font-sans); font-size: 0.8rem; color: var(--danger); }
+.budget-bar.over .budget-bar-value { color: var(--danger); }
+.budget-bar.over .budget-bar-fill { background: var(--danger-fill); border-start-end-radius: 0; border-end-end-radius: 0; }
+/* The crack: a jagged notch cut through the end of the track. */
+.budget-bar-crack {
+  position: absolute; top: -3px; bottom: -3px; inset-inline-end: -3px; width: 6px; background: var(--surface-1);
+  clip-path: polygon(40% 0, 100% 0, 60% 35%, 100% 55%, 45% 100%, 0 100%, 50% 60%, 10% 40%);
+}
+/* The broken-off piece, past the end of the track, tilted and with a jagged leading edge. */
+.budget-bar-overflow {
+  position: absolute; top: 0; height: 100%; inset-inline-start: calc(100% + 3px);
+  width: calc((var(--budget-overflow-max) - 3px) * var(--overflow)); min-width: 4px;
+  background: var(--danger-fill); border-radius: 0 4px 4px 0; transform-origin: left center; transform: rotate(-6deg) translateY(1px);
+  clip-path: polygon(0 20%, 30% 0, 100% 0, 100% 100%, 25% 100%, 8% 70%);
+}
+.budget-bar.animate .budget-bar-fill { animation: wb-budget-strain var(--dur-slow) var(--ease) both; }
+.budget-bar.animate .budget-bar-crack { animation: wb-pop var(--dur-base) var(--ease) var(--dur-slow) both; }
+.budget-bar.animate .budget-bar-overflow { animation: wb-budget-break var(--dur-slow) var(--ease) var(--dur-slow) both; }
+@keyframes wb-budget-strain { 0% { background: var(--bar); } 60% { background: var(--danger-fill); transform: translateX(0); } 75% { transform: translateX(-2px); } 90% { transform: translateX(2px); } 100% { transform: none; } }
+@keyframes wb-budget-break { from { transform: rotate(0) scaleX(0); opacity: 0; } to { transform: rotate(-6deg) translateY(1px) scaleX(1); opacity: 1; } }
+.budget-board td.budget-board-bar { width: 40%; }
