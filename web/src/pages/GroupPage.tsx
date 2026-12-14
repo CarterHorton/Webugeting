@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { categoryLabel, type Category } from "../../../shared/categories";
 import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { formatCents } from "../../../shared/money";
+import { CHALLENGE_TYPE_LABEL } from "../../../shared/challenge";
 import type { GroupDetail, GroupEntry, GroupSummary } from "../../../shared/types";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
@@ -47,7 +48,7 @@ export function GroupPage() {
         <div>
           <h1>{group.name} <span className={`badge ${group.status}`}>{group.status}</span></h1>
           <p className="muted">
-            {group.startDate} → {group.endDate} · {group.members.length} member{group.members.length === 1 ? "" : "s"} ·{" "}
+            {CHALLENGE_TYPE_LABEL[group.type]} · {group.startDate} → {group.endDate} · {group.members.length} member{group.members.length === 1 ? "" : "s"} ·{" "}
             {group.trackExpenses ? "ranked by profit (earned − spent)" : "ranked by money earned"}
           </p>
           {group.description && <p>{group.description}</p>}

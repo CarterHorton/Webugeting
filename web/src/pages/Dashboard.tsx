@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { categoryLabel, DEFAULT_CATEGORIES, type Category } from "../../../shared/categories";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import { isEntryDateLocked, weekIdForDate } from "../../../shared/time";
+import { CHALLENGE_TYPE_LABEL } from "../../../shared/challenge";
 import type { GroupDetail, GroupSummary, OnboardingView, PrivateEntry } from "../../../shared/types";
 import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
@@ -96,7 +97,7 @@ export function Dashboard() {
                   <Link to={`/groups/${g.id}`}>{g.name}</Link>{" "}
                   <span className={`badge ${g.status}`}>{g.status}</span>
                   <div className="muted small">
-                    {g.memberCount} member{g.memberCount === 1 ? "" : "s"} · {g.startDate} → {g.endDate}
+                    {CHALLENGE_TYPE_LABEL[g.type]} · {g.memberCount} member{g.memberCount === 1 ? "" : "s"} · {g.startDate} → {g.endDate}
                   </div>
                 </li>
               ))}
