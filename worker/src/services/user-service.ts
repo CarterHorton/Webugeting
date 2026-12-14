@@ -16,6 +16,7 @@ import {
 import type { Role } from "../../../shared/roles";
 import { sumByCategory, topCategories } from "../../../shared/leaderboard";
 import { DEFAULT_PRIVACY, sanitizePrivacy, toPublicProfile, type PrivacySettings, type PublicProfile } from "../../../shared/privacy";
+import { hustleEntries } from "../../../shared/income";
 import { isEntryDateLocked } from "../../../shared/time";
 import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX } from "../../../shared/validation";
@@ -469,7 +470,8 @@ export class UserService {
 
   async getPublicProfile(): Promise<PublicProfile> {
     const r = await this.record();
-    const entries = await this.listEntries();
+    // Private "Job / other income" never appears on a profile.
+    const entries = hustleEntries(await this.listEntries());
     const hustle = await this.hustleProfile();
     const full = {
       username: r.username,

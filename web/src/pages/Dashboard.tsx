@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { categoryLabel, DEFAULT_CATEGORIES, type Category } from "../../../shared/categories";
+import { hustleEntries } from "../../../shared/income";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import { isEntryDateLocked, weekIdForDate } from "../../../shared/time";
 import type { GroupDetail, GroupSummary, OnboardingView, PrivateEntry } from "../../../shared/types";
@@ -27,7 +28,8 @@ export function Dashboard() {
     try {
       const [g, e] = await Promise.all([api<GroupSummary[]>("/groups"), api<PrivateEntry[]>("/me/entries")]);
       setGroups(g);
-      setEntries(e);
+      // Private job income lives on the Spending page; hustle stats never include it.
+      setEntries(hustleEntries(e));
       setDetails(await Promise.all(g.filter((x) => x.status !== "archived").map((x) => api<GroupDetail>(`/groups/${x.id}`))));
     } catch (err) {
       setLoadError(errorText(err));

@@ -2,8 +2,14 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpendingEntry } from "../../shared/spending";
-import { CategorySettings, CheckInButton, MonthlyOverview, SpendingForm } from "../../web/src/pages/Spending";
+import { CategorySettings, CheckInButton, IncomeForm, MonthlyOverview, SpendingForm } from "../../web/src/pages/Spending";
 import { monthlyOverview } from "../../web/src/lib/budget";
+import { MemoryRouter } from "react-router-dom";
+import type { Me } from "../../shared/types";
+import { DEFAULT_PRIVACY } from "../../shared/privacy";
+import { DEFAULT_APPEARANCE } from "../../shared/appearance";
+import { AuthProvider } from "../../web/src/auth";
+import { App } from "../../web/src/App";
 
 afterEach(() => {
   cleanup();
@@ -142,5 +148,83 @@ describe("CategorySettings", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/me/spending/essentials");
     expect(JSON.parse(String(init.body))).toEqual({ healthcare: false });
+  });
+});
+
+describe("private income and savings rate", () => {
+  const month = { startDate: "2026-12-01", endDate: "2027-01-01" };
+  const base = { note: "", shareNote: false, groupIds: [], createdAt: 0, date: "2026-12-05" };
+
+  it("counts job income and hustle earnings as income, and works out the savings rate", () => {
+    const o = monthlyOverview({
+      spending: [entry({ categoryId: "housing", amountCents: 150_000, date: "2026-12-01" })],
+      earnings: [
+        { ...base, id: "j", kind: "income", amountCents: 180_000, categoryId: "job-income" },
+        { ...base, id: "h", amountCents: 20_000, categoryId: "delivery" },
+      ],
+      essentials: {},
+      month,
+    });
+    expect(o.incomeCents).toBe(200_000);
+    expect(o.jobIncomeCents).toBe(180_000);
+    expect(o.savingsRate).toBe(0.25);
+    render(<MonthlyOverview overview={o} />);
+    expect(screen.getByText("25%")).toBeTruthy();
+  });
+
+  it("shows no savings rate without income", () => {
+    const o = monthlyOverview({ spending: [entry({ amountCents: 500, date: "2026-12-02" })], earnings: [], essentials: {}, month });
+    expect(o.savingsRate).toBeNull();
+    render(<MonthlyOverview overview={o} />);
+    expect(screen.getByText("No income logged this month")).toBeTruthy();
+  });
+
+  it("logs job income privately, never toward a challenge", async () => {
+    const saved = { ...base, id: "j", kind: "income", amountCents: 250_000, categoryId: "job-income" };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ entry: saved, errors: [] }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onSaved = vi.fn();
+    render(<IncomeForm onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText("Income amount"), { target: { value: "2500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log income" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/me/entries");
+    const body = JSON.parse(String(init.body));
+    expect(body).toMatchObject({ kind: "income", amountCents: 250_000 });
+    expect(body.groupIds).toBeUndefined();
+  });
+});
+
+describe("the hustle dashboard", () => {
+  it("leaves private job income out of hustle totals", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user", appearance: DEFAULT_APPEARANCE, onboarding: { status: "done", nextStep: null } };
+    const base = { note: "", shareNote: false, groupIds: [], createdAt: 0, date: "2026-12-05" };
+    const entries = [
+      { ...base, id: "h", amountCents: 1_234, categoryId: "delivery" },
+      { ...base, id: "j", kind: "income", amountCents: 250_000, categoryId: "job-income" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/me") return reply(me);
+        if (url === "/api/me/entries") return reply(entries);
+        if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
+        if (url === "/api/me/onboarding") return reply({ error: "nope" }, 404);
+        if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [] });
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Delivery & Rideshare", { selector: "td" })).toBeTruthy();
+    expect(screen.queryByText(/2,500\.00/)).toBeNull();
+    expect(screen.queryByText(/2,512\.34/)).toBeNull();
   });
 });

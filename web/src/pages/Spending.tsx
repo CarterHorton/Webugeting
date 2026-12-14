@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import type { CheckIn, SpendingEntry } from "../../../shared/spending";
+import { isIncomeEntry } from "../../../shared/income";
 import type { PrivateEntry } from "../../../shared/types";
 import {
   countsAsEssential,
@@ -54,6 +55,7 @@ export function Spending() {
   }, [load]);
 
   const thisMonth = entries.filter((e) => e.date >= month.startDate && e.date < month.endDate);
+  const income = earnings.filter((e) => isIncomeEntry(e) && e.date >= month.startDate && e.date < month.endDate);
   const hustleCosts = earnings.filter((e) => (e.expenseCents ?? 0) > 0 && e.date >= month.startDate && e.date < month.endDate);
   const overview = monthlyOverview({ spending: entries, earnings, essentials: setup.essentials, month });
 
@@ -67,6 +69,16 @@ export function Spending() {
     }
   }
 
+  async function removeIncome(id: string) {
+    if (!confirm("Delete this income entry?")) return;
+    try {
+      await api(`/me/entries/${id}`, { method: "DELETE" });
+      setEarnings((prev) => prev.filter((x) => x.id !== id));
+    } catch (err) {
+      alert(errorText(err));
+    }
+  }
+
   const subLabel = (id?: string) => setup.subcategories.find((s) => s.id === id)?.label;
 
   return (
@@ -75,6 +87,7 @@ export function Spending() {
       {loadError && <p className="error">{loadError}</p>}
       <div className="grid">
         <SpendingForm recent={entries} subcategories={setup.subcategories} onSaved={(e) => setEntries((prev) => [e, ...prev])} />
+        <IncomeForm onSaved={(e) => setEarnings((prev) => [e, ...prev])} />
         <section className="card">
           <h2>Nothing to log?</h2>
           <p className="muted">Check in on days you spent nothing in the categories your challenges count. Essentials are fine.</p>
@@ -132,6 +145,22 @@ export function Spending() {
         )}
       </section>
 
+      {income.length > 0 && (
+        <section className="card">
+          <h2>This month's job / other income</h2>
+          <ul className="list">
+            {income.map((e) => (
+              <li key={e.id}>
+                {e.date} · {formatCents(e.amountCents)} {e.note && <span className="muted">{e.note}</span>}{" "}
+                {!isEntryDateLocked(e.date, Date.now()) && (
+                  <button type="button" className="link danger" onClick={() => removeIncome(e.id)}>Delete</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <CategorySettings setup={setup} onChange={setSetup} />
     </>
   );
@@ -151,6 +180,11 @@ export function MonthlyOverview({ overview }: { overview: Overview }) {
         <div className="stat">
           <span className="stat-value">{formatCents(o.incomeCents)}</span>
           <span className="stat-label">Income</span>
+        </div>
+        <div className="stat">
+          <span className="stat-value">{o.savingsRate === null ? "—" : `${Math.round(o.savingsRate * 1000) / 10}%`}</span>
+          <span className="stat-label">Savings rate</span>
+          {o.savingsRate === null && <span className="muted small">No income logged this month</span>}
         </div>
       </div>
       <p className="muted">
@@ -273,6 +307,57 @@ export function SpendingForm({
         </label>
         {message && <p className={message.kind === "ok" ? "success" : "error"} role="status">{message.text}</p>}
         <button type="submit" disabled={!parsed.ok || !categoryId}>Log spending</button>
+      </form>
+    </section>
+  );
+}
+
+/** Private "Job / other income": only for your own overview, never shared with a challenge. */
+export function IncomeForm({ onSaved }: { onSaved: (e: PrivateEntry) => void }) {
+  const today = localToday();
+  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(today);
+  const [note, setNote] = useState("");
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const parsed = parseDollarsToCents(amount);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!parsed.ok) return;
+    setMessage(null);
+    try {
+      const res = await api<{ entry: PrivateEntry }>("/me/entries", { body: { kind: "income", amountCents: parsed.value, date, note } });
+      onSaved(res.entry);
+      setAmount("");
+      setNote("");
+      setMessage({ kind: "ok", text: `Logged ${formatCents(res.entry.amountCents)} of income.` });
+    } catch (err) {
+      setMessage({ kind: "error", text: errorText(err) });
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Log job / other income</h2>
+      <p className="muted small">Private: never shared with a challenge, your profile or app stats. Log hustle earnings on the dashboard.</p>
+      <form onSubmit={submit} className="stack">
+        <span className="amount">
+          <span aria-hidden="true">$</span>
+          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" aria-label="Income amount" />
+        </span>
+        {amount && !parsed.ok && <span className="hint error">{parsed.error}</span>}
+        <div className="row">
+          <label>
+            Date
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          </label>
+          <label className="grow">
+            Note <span className="muted small">(optional)</span>
+            <input value={note} maxLength={NOTE_MAX} onChange={(e) => setNote(e.target.value)} />
+          </label>
+        </div>
+        {message && <p className={message.kind === "ok" ? "success" : "error"} role="status">{message.text}</p>}
+        <button type="submit" disabled={!parsed.ok}>Log income</button>
       </form>
     </section>
   );

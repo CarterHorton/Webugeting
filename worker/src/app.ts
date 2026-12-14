@@ -1,5 +1,6 @@
 import { isDefaultCategory } from "../../shared/categories";
 import { validateEmail } from "../../shared/email";
+import { INCOME_CATEGORY_ID, validateIncomeInput } from "../../shared/income";
 import { checkPassword } from "../../shared/password";
 import { isValidIsoDate, toIsoDate } from "../../shared/time";
 import { isOnboardingStep, type OnboardingStep } from "../../shared/onboarding";
@@ -477,6 +478,22 @@ router.on("POST", "/api/me/entries", async (ctx) => {
   const s = await requireSession(ctx);
   const env = ctx.env;
   const body = await readJson(ctx.request);
+  // Private "Job / other income": stored only in the user's own object. Never sent to a group or global stats.
+  if (body.kind === "income") {
+    const v = validateIncomeInput(body, ctx.now);
+    if (!v.ok) throw badRequest(v.error);
+    const entry: PrivateEntry = {
+      id: randomId(),
+      kind: "income",
+      ...v.value,
+      categoryId: INCOME_CATEGORY_ID,
+      shareNote: false,
+      groupIds: [],
+      createdAt: ctx.now,
+    };
+    await unwrap(userObj(env, s.userId).addEntry(entry));
+    return json({ entry, errors: [] }, { status: 201 });
+  }
   const groupIds = Array.isArray(body.groupIds) ? [...new Set(body.groupIds.filter((g): g is string => typeof g === "string"))] : [];
   if (groupIds.length > 20) throw badRequest("Too many groups selected");
 

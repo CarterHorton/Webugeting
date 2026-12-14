@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { AppError } from "../../worker/src/errors";
+import { INCOME_CATEGORY_ID } from "../../shared/income";
+import { GroupService } from "../../worker/src/services/group-service";
 import { SpendingService } from "../../worker/src/services/spending-service";
+import { UserService } from "../../worker/src/services/user-service";
 import { makeStore, type MemoryStorage } from "./helpers";
 
 const now = Date.parse("2026-12-14T12:00:00Z"); // Monday; the week of Dec 6-12 is published
@@ -74,5 +77,28 @@ describe("spending ledger", () => {
     await s.removeCheckIn("2026-12-14", now);
     expect((await s.ledger(december)).checkIns.map((c) => c.date)).toEqual(["2026-12-13"]);
     await expectAppError(s.removeCheckIn("2026-12-13", Date.parse("2026-12-20T09:00:00Z")), 400);
+  });
+});
+
+describe("job / other income stays private", () => {
+  const job = { id: "income-00001", kind: "income" as const, amountCents: 250_000, categoryId: INCOME_CATEGORY_ID, date: "2026-12-14", note: "paycheck", shareNote: false, groupIds: [], createdAt: now };
+
+  it("never reaches the public profile", async () => {
+    const u = new UserService((await makeStore("u")).store);
+    await u.create({ userId: "u1", username: "alice", email: "a@example.com", passwordHash: "h", googleLinked: false, emailOptIn: false, now });
+    await u.updateProfile({ privacy: { showTotalEarnings: true, showCategoryBreakdown: true, showRecentNotes: true } });
+    await u.addEntry({ id: "hustle-00001", amountCents: 500, categoryId: "delivery", date: "2026-12-14", note: "tips", shareNote: true, groupIds: [], createdAt: now });
+    await u.addEntry(job);
+    const p = await u.getPublicProfile();
+    expect(p.totalCents).toBe(500);
+    expect(p.categories).toEqual([{ categoryId: "delivery", totalCents: 500 }]);
+    expect(p.recentNotes?.map((n) => n.note)).toEqual(["tips"]);
+  });
+
+  it("is refused by a group even if someone tries to share it", async () => {
+    const g = new GroupService((await makeStore("g")).store);
+    const owner = { userId: "u1", username: "alice" };
+    await g.create({ id: "g1", name: "Winter", description: "", startDate: "2026-12-13", endDate: "2027-01-10", inviteCode: "invite-code-1", owner, now });
+    await expectAppError(g.addEntry(owner, job, now), 400);
   });
 });
