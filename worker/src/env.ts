@@ -1,3 +1,4 @@
+import type { RateLimiter } from "./auth/rate-limit";
 import type { DirectChatDO, GlobalStatsDO, GroupDO, RegistryDO, UserDO } from "./durable";
 
 export interface Env {
@@ -21,6 +22,10 @@ export interface Env {
   EMAIL_FROM?: string;
 
   ENVIRONMENT?: string;
+
+  /** Per-address limits on /api/auth/* (worker/src/auth/rate-limit.ts). Missing = no limit. */
+  AUTH_LIMITER?: RateLimiter;
+  SIGNUP_LIMITER?: RateLimiter;
 
   /**
    * One-time secret for claiming the owner role (Admin → "Become owner"). Only works while the

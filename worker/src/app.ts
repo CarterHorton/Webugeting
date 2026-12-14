@@ -10,6 +10,7 @@ import { normalizeUsername, validateNewUsername, validateUsername } from "../../
 import { validateEntryInput, validateGroupInput } from "../../shared/validation";
 import { clearSessionCookie, createSessionCookie, readSession, type Session } from "./auth/session";
 import { GoogleStrategy, LocalStrategy } from "./auth/strategies";
+import { enforceAuthLimits } from "./auth/rate-limit";
 import { decryptJson, encryptJson } from "./crypto/aes";
 import { fromBase64Url, randomId, timingSafeEqual, toBase64Url, utf8 } from "./crypto/encoding";
 import { deriveAesKey, deriveHmacKey, emailIndexKey, importMasterKey } from "./crypto/keys";
@@ -1079,6 +1080,7 @@ export async function handleRequest(
   try {
     if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, { status: 404 });
     assertSameOrigin(request, env.APP_ORIGIN);
+    await enforceAuthLimits(request, url.pathname, env);
     const match = router.match(request.method, url.pathname);
     if (match === null) return json({ error: "Not found" }, { status: 404 });
     if (match === "method-not-allowed") return json({ error: "Method not allowed" }, { status: 405 });

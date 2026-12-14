@@ -26,6 +26,23 @@ EMAIL_FROM = "CachedOut <noreply@mail.carterbhorton.com>"
 # refreshes the global top-5 categories and archives ended groups.
 crons = ["0 9 * * *"]
 
+# Per-address limits on sign-in, sign-up and password reset (worker/src/auth/rate-limit.ts).
+# Counted per Cloudflare location. The zone's rate-limiting rule (docs/SECURITY.md) adds an
+# edge limit that stops floods before they reach (and get billed to) the Worker.
+[[ratelimits]]
+name = "AUTH_LIMITER"
+namespace_id = "41001"
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+[[ratelimits]]
+name = "SIGNUP_LIMITER"
+namespace_id = "41002"
+  [ratelimits.simple]
+  limit = 3
+  period = 60
+
 [[durable_objects.bindings]]
 name = "REGISTRY"
 class_name = "RegistryDO"

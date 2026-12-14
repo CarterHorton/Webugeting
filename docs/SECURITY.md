@@ -79,4 +79,9 @@ SSL/TLS → Edge Certificates → **Minimum TLS Version: TLS 1.3**, and enable *
 - Direct messages are encrypted at rest like everything else (per-conversation AES-256-GCM key) and can only be sent between people who are friends on both sides. Blocking ends the friendship, so it immediately stops new messages, friend requests and challenge invites. The blocked person isn't told.
 
 ## Known gaps (see QUESTIONS.md)
-No email verification at sign-up yet. No data export. Group chat messages can be reported but not yet removed by staff. Consider Cloudflare rate-limiting rules on `/api/auth/*` at the zone level.
+No email verification at sign-up yet. No data export. Group chat messages can be reported but not yet removed by staff. The Worker's own limits on `/api/auth/*` (below) run after the request is billed, so also add the zone rule.
+
+## Rate limits on sign-in and sign-up
+- `worker/src/auth/rate-limit.ts` limits POSTs under `/api/auth/` (not sign-out) per client address, using the Workers Rate Limiting bindings in `worker/wrangler.toml`: `AUTH_LIMITER` (10 a minute) and, on `/api/auth/register` and `/api/auth/google/complete`, `SIGNUP_LIMITER` (3 a minute). IPv6 addresses count per /64. Over the limit the API answers 429 with the same message for every route, so it says nothing about accounts. Counts are kept per Cloudflare location and are approximate.
+- Missing bindings, loopback and requests without `CF-Connecting-IP` are not limited, so local dev and the CI smoke test run as before.
+- Zone rule (free plan, one rule allowed), set in the Cloudflare dashboard: zone carterbhorton.com, Security, Security rules, Create rule, Rate limiting rule. Match `(starts_with(http.request.uri.path, "/api/auth/") and http.request.method eq "POST")`, count by IP, 5 requests per 10 seconds, action Block for 10 seconds. This stops floods at the edge before they reach the Worker and count toward its daily request quota.
