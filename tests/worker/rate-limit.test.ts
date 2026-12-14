@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TOO_MANY_ATTEMPTS, enforceAuthLimits, type RateLimiter } from "../../worker/src/auth/rate-limit";
+import { TOO_MANY_ATTEMPTS, enforceAuthLimits, enforceWriteLimits, type RateLimiter, type WriteLimiters } from "../../worker/src/auth/rate-limit";
 import { AppError } from "../../worker/src/errors";
 
 /** A limiter that allows `max` calls per key and records the keys it saw. */
@@ -75,5 +75,59 @@ describe("enforceAuthLimits", () => {
     expect(await statusOf(enforceAuthLimits(...post("/api/auth/login", null), limits))).toBe("ok");
     expect(AUTH_LIMITER.keys).toHaveLength(0);
     expect(await statusOf(enforceAuthLimits(...post("/api/auth/login", "203.0.113.9"), {}))).toBe("ok");
+  });
+});
+
+describe("enforceWriteLimits", () => {
+  const write = (method: string, path: string, userId: string | null, limits: WriteLimiters, ip = "203.0.113.9") =>
+    statusOf(enforceWriteLimits(post(path, ip, method)[0], path, userId, limits));
+
+  it("counts per account, so one account's spam doesn't block another on the same network", async () => {
+    const WRITE_LIMITER = fakeLimiter(2);
+    expect(await write("PATCH", "/api/me", "u1", { WRITE_LIMITER })).toBe("ok");
+    expect(await write("POST", "/api/me/onboarding/finish", "u1", { WRITE_LIMITER })).toBe("ok");
+    expect(await write("DELETE", "/api/friends/u9", "u1", { WRITE_LIMITER })).toBe(429);
+    expect(await write("PATCH", "/api/me", "u2", { WRITE_LIMITER })).toBe("ok");
+  });
+
+  it("falls back to the address when there's no session", async () => {
+    const WRITE_LIMITER = fakeLimiter(1);
+    expect(await write("POST", "/api/reports", null, { WRITE_LIMITER })).toBe("ok");
+    expect(await write("POST", "/api/reports", null, { WRITE_LIMITER })).toBe(429);
+    expect(WRITE_LIMITER.keys).toEqual(["ip:203.0.113.9", "ip:203.0.113.9"]);
+  });
+
+  it("adds the stricter limit for each spam-prone kind of write", async () => {
+    const cases: Array<[keyof WriteLimiters, string, string]> = [
+      ["MESSAGE_LIMITER", "POST", "/api/dms/bob/messages"],
+      ["MESSAGE_LIMITER", "POST", "/api/groups/g1/messages"],
+      ["ENTRY_LIMITER", "POST", "/api/me/entries"],
+      ["ENTRY_LIMITER", "DELETE", "/api/me/entries/e1"],
+      ["SOCIAL_LIMITER", "POST", "/api/friends/requests"],
+      ["SOCIAL_LIMITER", "POST", "/api/friends/requests/u9/accept"],
+      ["SOCIAL_LIMITER", "POST", "/api/blocks"],
+      ["SOCIAL_LIMITER", "POST", "/api/groups/g1/invite"],
+      ["SOCIAL_LIMITER", "POST", "/api/groups/g1/invite-friend"],
+      ["SOCIAL_LIMITER", "POST", "/api/invites/abc/join"],
+      ["SOCIAL_LIMITER", "POST", "/api/me/group-invites/g1/accept"],
+      ["GROUP_CREATE_LIMITER", "POST", "/api/groups"],
+    ];
+    for (const [name, method, path] of cases) {
+      const limiter = fakeLimiter(0);
+      expect(await write(method, path, "u1", { WRITE_LIMITER: fakeLimiter(100), [name]: limiter }), `${method} ${path}`).toBe(429);
+      expect(limiter.keys).toEqual(["u:u1"]);
+    }
+  });
+
+  it("leaves reads, sign-in routes, other kinds of write and loopback alone", async () => {
+    const strict = { WRITE_LIMITER: fakeLimiter(100), MESSAGE_LIMITER: fakeLimiter(0), GROUP_CREATE_LIMITER: fakeLimiter(0) };
+    expect(await write("GET", "/api/groups/g1/messages", "u1", strict)).toBe("ok");
+    expect(await write("PATCH", "/api/groups/g1", "u1", strict)).toBe("ok");
+    expect(await write("POST", "/api/groups/g1/leave", "u1", strict)).toBe("ok");
+    const none = { WRITE_LIMITER: fakeLimiter(0) };
+    expect(await write("POST", "/api/auth/login", null, none)).toBe("ok");
+    expect(await write("POST", "/api/groups", "u1", none, "127.0.0.1")).toBe("ok");
+    expect(await write("POST", "/api/groups", "u1", none, "::1")).toBe("ok");
+    expect(await write("POST", "/api/groups", "u1", {})).toBe("ok");
   });
 });

@@ -26,6 +26,12 @@ export interface Env {
   /** Per-address limits on /api/auth/* (worker/src/auth/rate-limit.ts). Missing = no limit. */
   AUTH_LIMITER?: RateLimiter;
   SIGNUP_LIMITER?: RateLimiter;
+  /** Per-account limits on writes outside /api/auth/. Missing = no limit. */
+  WRITE_LIMITER?: RateLimiter;
+  MESSAGE_LIMITER?: RateLimiter;
+  ENTRY_LIMITER?: RateLimiter;
+  SOCIAL_LIMITER?: RateLimiter;
+  GROUP_CREATE_LIMITER?: RateLimiter;
 
   /**
    * One-time secret for claiming the owner role (Admin → "Become owner"). Only works while the
