@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpendingEntry } from "../../shared/spending";
-import { CheckInButton, MonthlyOverview, SpendingForm } from "../../web/src/pages/Spending";
+import { CategorySettings, CheckInButton, MonthlyOverview, SpendingForm } from "../../web/src/pages/Spending";
 import { monthlyOverview } from "../../web/src/lib/budget";
 
 afterEach(() => {
@@ -114,5 +114,33 @@ describe("monthly overview (computed in the browser)", () => {
     expect(screen.getByText("$200.00")).toBeTruthy();
     expect(screen.getByText("Hustle")).toBeTruthy();
     expect(screen.getByText("Housing")).toBeTruthy();
+  });
+});
+
+describe("CategorySettings", () => {
+  it("adds a private subcategory under a base category", async () => {
+    const created = { id: "p-gym", label: "Gym", parentId: "healthcare" };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(created), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = vi.fn();
+    render(<CategorySettings setup={{ subcategories: [], essentials: {} }} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText("New subcategory"), { target: { value: "Gym" } });
+    fireEvent.change(screen.getByLabelText("Under"), { target: { value: "healthcare" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [created], essentials: {} }));
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ label: "Gym", parentId: "healthcare" });
+  });
+
+  it("lets you count an essential category as non-essential in your own views", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ healthcare: false }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onChange = vi.fn();
+    render(<CategorySettings setup={{ subcategories: [], essentials: {} }} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Healthcare" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [], essentials: { healthcare: false } }));
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/me/spending/essentials");
+    expect(JSON.parse(String(init.body))).toEqual({ healthcare: false });
   });
 });

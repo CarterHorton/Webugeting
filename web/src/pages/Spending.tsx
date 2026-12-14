@@ -3,6 +3,8 @@ import { formatCents, parseDollarsToCents } from "../../../shared/money";
 import type { CheckIn, SpendingEntry } from "../../../shared/spending";
 import type { PrivateEntry } from "../../../shared/types";
 import {
+  countsAsEssential,
+  SPENDING_CATEGORIES,
   spendingCategoryLabel,
   type EssentialOverride,
   type PersonalSubcategory,
@@ -15,7 +17,7 @@ import { CategoryBars } from "../components/CategoryBars";
 import { categoriesByRecentUse, monthlyOverview, monthRange, type MonthlyOverview as Overview } from "../lib/budget";
 import { localToday, percentOf } from "../lib/stats";
 
-interface Setup {
+export interface Setup {
   subcategories: PersonalSubcategory[];
   essentials: EssentialOverride;
 }
@@ -129,6 +131,8 @@ export function Spending() {
           </table>
         )}
       </section>
+
+      <CategorySettings setup={setup} onChange={setSetup} />
     </>
   );
 }
@@ -323,5 +327,90 @@ export function CheckInButton({
       )}
       {error && <p className="error">{error}</p>}
     </div>
+  );
+}
+
+/** Private subcategories and which base categories are essential in your own views (never in a challenge). */
+export function CategorySettings({ setup, onChange }: { setup: Setup; onChange: (next: Setup) => void }) {
+  const [label, setLabel] = useState("");
+  const [parentId, setParentId] = useState<SpendingCategoryId>("other");
+  const [error, setError] = useState("");
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    try {
+      const sub = await api<PersonalSubcategory>("/me/spending/subcategories", { body: { label, parentId } });
+      onChange({ ...setup, subcategories: [...setup.subcategories, sub] });
+      setLabel("");
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function remove(id: string) {
+    setError("");
+    try {
+      await api(`/me/spending/subcategories/${id}`, { method: "DELETE" });
+      onChange({ ...setup, subcategories: setup.subcategories.filter((s) => s.id !== id) });
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function toggle(id: SpendingCategoryId) {
+    setError("");
+    try {
+      const essentials = await api<EssentialOverride>("/me/spending/essentials", {
+        method: "PUT",
+        body: { ...setup.essentials, [id]: !countsAsEssential(id, setup.essentials) },
+      });
+      onChange({ ...setup, essentials });
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Your categories</h2>
+      <h3>Subcategories <span className="muted small">(private: groups only see the main category)</span></h3>
+      {setup.subcategories.length > 0 && (
+        <ul className="list">
+          {setup.subcategories.map((s) => (
+            <li key={s.id}>
+              {s.label} <span className="muted small">under {spendingCategoryLabel(s.parentId)}</span>{" "}
+              <button type="button" className="link danger" onClick={() => remove(s.id)} aria-label={`Remove ${s.label}`}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add} className="row">
+        <label className="grow">
+          New subcategory
+          <input value={label} maxLength={32} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Gym" />
+        </label>
+        <label>
+          Under
+          <select value={parentId} onChange={(e) => setParentId(e.target.value as SpendingCategoryId)}>
+            {SPENDING_CATEGORIES.map((c) => (
+              <option key={c.id} value={c.id}>{c.label}</option>
+            ))}
+          </select>
+        </label>
+        <button type="submit" disabled={label.trim().length < 2}>Add</button>
+      </form>
+      <fieldset>
+        <legend>Essential for me</legend>
+        <p className="muted small">Only changes your own overview. Challenges always use the standard split.</p>
+        {SPENDING_CATEGORIES.map((c) => (
+          <label key={c.id} className="check">
+            <input type="checkbox" checked={countsAsEssential(c.id, setup.essentials)} onChange={() => toggle(c.id)} />
+            {c.label}
+          </label>
+        ))}
+      </fieldset>
+      {error && <p className="error">{error}</p>}
+    </section>
   );
 }
