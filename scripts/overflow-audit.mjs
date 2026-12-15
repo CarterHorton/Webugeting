@@ -9,6 +9,8 @@
 // Usage: node scripts/overflow-audit.mjs [--min 320] [--probe 240]
 //   --min    the narrowest width that must pass (default 320: the narrowest phones in use)
 //   --probe  also tries narrower widths down to this, to find where layout first breaks
+// AUDIT_EXTRA_PATHS="/groups/abc,/groups/def" also checks those pages, signed in as maya (for
+// data the script doesn't create itself, such as a challenge with many members).
 // LOCAL TEST ACCOUNTS ONLY (see dev-accounts.mjs).
 import { createRequire } from "node:module";
 import { DEMO_PASSWORD, OWNER_USERNAME } from "./dev-accounts.mjs";
@@ -208,6 +210,7 @@ function views(ids) {
       ...sections(`/groups/${ids.hustle}`, "tab", ["leaderboard", "activity", "chat", "members"]),
       ...sections(`/groups/${ids.budget}`, "tab", ["leaderboard", "activity", "chat", "members"]),
       { name: "/groups/new", path: "/groups/new" },
+      ...(process.env.AUDIT_EXTRA_PATHS ?? "").split(",").filter(Boolean).map((path) => ({ name: path, path })),
       ...sections("/spending", "section", ["overview", "log", "income", "check-in", "entries", "repeating", "categories"]),
       { name: "/me", path: "/me" },
       ...sections("/friends", "section", ["friends", "requests", "add", "blocked"]),
@@ -241,18 +244,24 @@ function views(ids) {
   };
 }
 
-/** Opens a view once, then checks it at each width (and with the section drawer open on phones). */
-/** Waits for running transitions and finite animations (crossing a breakpoint slides the drawer shut). */
+/**
+ * Waits for running transitions and finite animations (crossing a breakpoint slides the drawer
+ * shut), for at most 2 seconds: a paused or restarted animation never finishes.
+ */
 const settle = (page) =>
   page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity))
-        .map((a) => a.finished.catch(() => {})),
-    ),
+    Promise.race([
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity))
+          .map((a) => a.finished.catch(() => {})),
+      ),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ]),
   );
 
+/** Opens a view once, then checks it at each width (and with the section drawer open on phones). */
 async function audit(page, view, widths) {
   const results = new Map();
   await page.setViewportSize({ width: 1280, height: 900 });

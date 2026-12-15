@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { categoryLabel, type Category } from "../../../shared/categories";
 import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
@@ -17,12 +17,17 @@ import { CategoryBars } from "../components/CategoryBars";
 import { Chat } from "../components/Chat";
 import { RankTable } from "../components/RankTable";
 import { SectionPanel, type PanelSection } from "../components/SectionPanel";
+import { VBarBoard } from "../components/VBarBoard";
 import { budgetCategoryLabel, budgetCategoryTotals, liveBudgetBoards } from "../lib/budget-board";
+import { budgetBars, challengeTiles, hustleBars, timeLeft, type Tile } from "../lib/challenge-board";
 import { useSocial } from "../lib/social";
 import { categoryBreakdown, liveWeekStandings, localToday } from "../lib/stats";
 
 
 const valueLabel = (m: RankingMetric | undefined) => (m === "profit" ? "Profit" : "Earned");
+
+type HustleResults = { weeks: WeeklySnapshot[]; final: WeeklySnapshot | null };
+type BudgetResults = { weeks: BudgetSnapshot[]; final: BudgetSnapshot | null };
 
 export function GroupPage() {
   const { id = "" } = useParams();
@@ -31,18 +36,22 @@ export function GroupPage() {
   const [entries, setEntries] = useState<GroupEntry[]>([]);
   /** Budget challenges: members' counting days and shared entries. */
   const [spending, setSpending] = useState<GroupSpendingData>({ days: [], feed: [] });
+  /** Published weekly snapshots and final results (hustle or budget, by the group's type). */
+  const [results, setResults] = useState<HustleResults | BudgetResults | null>(null);
   const [error, setError] = useState("");
   const { social, reload: reloadSocial } = useSocial();
   const blockedIds = useMemo(() => new Set(social?.blocked.map((p) => p.userId)), [social]);
 
   useEffect(() => {
     setGroup(null);
+    setResults(null);
     (async () => {
       const g = await api<GroupDetail>(`/groups/${id}`);
       if (g.type === "budget") setSpending(await api<GroupSpendingData>(`/groups/${id}/spending`));
       else setEntries(await api<GroupEntry[]>(`/groups/${id}/entries`));
       setGroup(g);
     })().catch((e) => setError(errorText(e)));
+    api<HustleResults | BudgetResults>(`/groups/${id}/leaderboard`).then(setResults, () => setResults({ weeks: [], final: null }));
   }, [id]);
 
   if (error) return <p className="error">{error}</p>;
@@ -50,10 +59,15 @@ export function GroupPage() {
 
   const sections: PanelSection[] = [
     {
+      // Keeps the id "leaderboard": invites and the create flow link to ?tab=leaderboard.
       id: "leaderboard",
-      label: "Leaderboard",
+      label: "Past weeks",
       content:
-        group.type === "budget" ? <BudgetLeaderboardTab group={group} spending={spending} myId={me.userId} /> : <LeaderboardTab group={group} entries={entries} myId={me.userId} />,
+        group.type === "budget" ? (
+          <BudgetPastWeeks group={group} data={results as BudgetResults | null} myId={me.userId} />
+        ) : (
+          <PastWeeks group={group} data={results as HustleResults | null} myId={me.userId} />
+        ),
     },
     {
       id: "activity",
@@ -85,32 +99,205 @@ export function GroupPage() {
 
   return (
     <>
-      <div className="row spread">
+      <Link to="/challenges" className="back-link">← Challenges</Link>
+      <div className="challenge-head">
         <div>
           <h1>{group.name} <span className={`badge ${group.status}`}>{group.status}</span></h1>
           <p className="muted">
-            {CHALLENGE_TYPE_LABEL[group.type]} · {group.startDate} → {group.endDate} · {group.members.length} member{group.members.length === 1 ? "" : "s"} ·{" "}
-            {group.budgetRules ? budgetRulesSentence(group.budgetRules) : group.trackExpenses ? "ranked by profit (earned − spent)" : "ranked by money earned"}
+            {CHALLENGE_TYPE_LABEL[group.type]} · {group.startDate} → {group.endDate} · {group.members.length} member{group.members.length === 1 ? "" : "s"}
           </p>
-          {group.description && <p>{group.description}</p>}
         </div>
+        {group.status !== "archived" && (
+          <Link to={`/groups/${group.id}?tab=members`} className="button secondary">Invite friends</Link>
+        )}
       </div>
+      {group.type === "budget" ? (
+        <BudgetLive group={group} spending={spending} results={results as BudgetResults | null} myId={me.userId} />
+      ) : (
+        <HustleLive group={group} entries={entries} results={results as HustleResults | null} myId={me.userId} />
+      )}
       {/* Sections keep the old ?tab= links working (invites and the create flow use them). */}
       <SectionPanel label="Challenge sections" param="tab" sections={sections} />
     </>
   );
 }
 
-function LeaderboardTab({ group, entries, myId }: { group: GroupDetail; entries: GroupEntry[]; myId: string }) {
-  const [data, setData] = useState<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null } | null>(null);
-  const [selected, setSelected] = useState(0);
+/** What decides the ranking, in a sentence, plus the owner's description. */
+function Rules({ group }: { group: GroupDetail }) {
+  return (
+    <section className="card challenge-rules" aria-labelledby="challenge-rules">
+      <h2 id="challenge-rules" className="eyebrow">Rules</h2>
+      <p>
+        {group.budgetRules ? budgetRulesSentence(group.budgetRules) : group.trackExpenses ? "Ranked by profit (earned − spent)." : "Ranked by money earned."}{" "}
+        Each week becomes official Sunday at 09:00 UTC.
+      </p>
+      {group.description && <p>{group.description}</p>}
+    </section>
+  );
+}
 
-  useEffect(() => {
-    api<{ weeks: WeeklySnapshot[]; final: WeeklySnapshot | null }>(`/groups/${group.id}/leaderboard`).then(setData, () => setData({ weeks: [], final: null }));
-  }, [group.id]);
+/** The latest few things that happened, beside the chart; the full feed is the Activity section. */
+function RecentActivity({ group, lines }: { group: GroupDetail; lines: { key: string; who: string; text: ReactNode; date: string }[] }) {
+  return (
+    <section className="card challenge-recent" aria-labelledby="challenge-recent">
+      <div className="row spread">
+        <h2 id="challenge-recent" className="eyebrow">Activity</h2>
+        {lines.length > 0 && <Link to={`/groups/${group.id}?tab=activity`} className="small">All activity →</Link>}
+      </div>
+      {lines.length === 0 ? (
+        <p className="muted small">Nothing yet.</p>
+      ) : (
+        <ul className="recent">
+          {lines.slice(0, 4).map((l) => (
+            <li key={l.key}>
+              <span className="avatar" aria-hidden="true">{l.who.slice(0, 2).toUpperCase()}</span>
+              <span>
+                <Link to={`/u/${l.who}`}>@{l.who}</Link> {l.text}
+                <span className="muted small"> · {l.date}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
+/** Stat tiles, the bar chart, and recent activity with the rules beside it (mockup layout). */
+function ChallengeTop({
+  group,
+  tiles,
+  board,
+  recent,
+}: {
+  group: GroupDetail;
+  tiles: Tile[];
+  board: ReactNode;
+  recent: { key: string; who: string; text: ReactNode; date: string }[];
+}) {
+  return (
+    <>
+      <ul className="challenge-tiles" aria-label="Your standing">
+        {[timeLeft(group, localToday()), ...tiles].map((t) => (
+          <li key={t.label} className="card">
+            <span className={`challenge-tile-value mono${t.accent ? " accent" : ""}`}>{t.value}</span>
+            <span className="challenge-tile-label">{t.label}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="challenge-top">
+        <section className="card challenge-board" aria-labelledby="challenge-board">
+          <h2 id="challenge-board">Leaderboard</h2>
+          {board}
+        </section>
+        <div className="challenge-side">
+          <RecentActivity group={group} lines={recent} />
+          <Rules group={group} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Hustle challenges: this week's live standings as bars, or the final results once it ends. */
+function HustleLive({ group, entries, results, myId }: { group: GroupDetail; entries: GroupEntry[]; results: HustleResults | null; myId: string }) {
   const metric = metricFor(group.trackExpenses);
-  const live = liveWeekStandings(entries, group.members, localToday(), metric);
+  const final = group.status === "archived" ? results?.final : null;
+  const rows = final ? final.cumulative : liveWeekStandings(entries, group.members, localToday(), metric);
+  const chart = hustleBars(rows, myId);
+  const caption = final ? "Final results" : "This week so far · unofficial until Sunday";
+  const recent = entries.map((e) => ({
+    key: e.id,
+    who: e.username,
+    date: e.date,
+    text: (
+      <>
+        earned <strong>{formatCents(e.amountCents)}</strong> from {categoryLabel(e.categoryId, group.customCategories)}
+      </>
+    ),
+  }));
+  return (
+    <ChallengeTop
+      group={group}
+      tiles={challengeTiles(chart, myId)}
+      recent={recent}
+      board={
+        <VBarBoard
+          chart={chart}
+          caption={caption}
+          myId={myId}
+          table={<RankTable rows={rows} highlightUserId={myId} caption={final ? "Total over the whole challenge" : "Week in progress"} valueLabel={valueLabel(final?.metric ?? metric)} />}
+        />
+      }
+    />
+  );
+}
+
+/** Budget challenges: % of budget used as bars, this week or the whole challenge so far. */
+function BudgetLive({ group, spending, results, myId }: { group: GroupDetail; spending: GroupSpendingData; results: BudgetResults | null; myId: string }) {
+  const [span, setSpan] = useState<"week" | "challenge">("week");
+  const today = localToday();
+  const final = group.status === "archived" ? results?.final : null;
+  const live = final ? null : liveBudgetBoards(group, spending, today);
+  const subs = group.budgetView?.subcategories ?? [];
+  const recent = spending.feed.map((e) => ({
+    key: `${e.userId}:${e.id}`,
+    who: e.username,
+    date: e.date,
+    text: (
+      <>
+        spent <strong>{formatCents(e.amountCents)}</strong> on {budgetCategoryLabel(e.subcategoryId ?? e.categoryId, subs)}
+      </>
+    ),
+  }));
+
+  const rows = final ? final.cumulative : live ? (span === "week" ? live.week : live.challenge) : [];
+  const chart = budgetBars(rows, myId);
+  const mine = live?.week.find((r) => r.userId === myId);
+  const tiles = challengeTiles(chart, myId);
+  if (mine && !final) tiles.push({ value: formatCents(Math.max(0, mine.budgetCents - mine.spentCents)), label: "left this week" });
+
+  const caption = final ? "The whole challenge" : span === "week" ? "This week so far" : "Whole challenge so far";
+  const board = final ? (
+    <VBarBoard
+      chart={chart}
+      caption="Final results"
+      myId={myId}
+      table={<BudgetBoard rows={rows} caption="The whole challenge" rowKeyPrefix={`${group.id}:final`} highlightUserId={myId} />}
+    />
+  ) : !live ? (
+    <p className="muted">The board starts on {group.startDate}.</p>
+  ) : (
+    <>
+      <div className="tabs" role="tablist" aria-label="Board">
+        <button role="tab" aria-selected={span === "week"} className={span === "week" ? "active" : ""} onClick={() => setSpan("week")}>
+          This week so far
+        </button>
+        <button role="tab" aria-selected={span === "challenge"} className={span === "challenge" ? "active" : ""} onClick={() => setSpan("challenge")}>
+          Whole challenge
+        </button>
+      </div>
+      <VBarBoard
+        chart={chart}
+        caption={`${caption} · unofficial until Sunday`}
+        myId={myId}
+        table={
+          <BudgetBoard
+            rows={rows}
+            caption={caption}
+            rowKeyPrefix={span === "week" ? `${group.id}:${weekIdForDate(today)}` : `${group.id}:challenge`}
+            highlightUserId={myId}
+          />
+        }
+      />
+    </>
+  );
+  return <ChallengeTop group={group} tiles={tiles} recent={recent} board={board} />;
+}
+
+/** Hustle challenges: each published week's tables, and the final results. */
+function PastWeeks({ group, data, myId }: { group: GroupDetail; data: HustleResults | null; myId: string }) {
+  const [selected, setSelected] = useState(0);
   const snap = data?.weeks[selected];
 
   return (
@@ -146,28 +333,13 @@ function LeaderboardTab({ group, entries, myId }: { group: GroupDetail; entries:
           </>
         )}
       </section>
-      {group.status !== "archived" && (
-        <section className="card">
-          <h2>This week so far</h2>
-          <p className="muted small">Unofficial, from the activity feed. It becomes official Sunday at 09:00 UTC.</p>
-          <RankTable rows={live} highlightUserId={myId} caption="Week in progress" valueLabel={valueLabel(metric)} />
-        </section>
-      )}
     </div>
   );
 }
 
-/** Budget challenges: the live board, this week or the whole challenge so far (unofficial until Sunday). */
-function BudgetLeaderboardTab({ group, spending, myId }: { group: GroupDetail; spending: GroupSpendingData; myId: string }) {
-  const [board, setBoard] = useState<"week" | "challenge">("week");
-  const [data, setData] = useState<{ weeks: BudgetSnapshot[]; final: BudgetSnapshot | null } | null>(null);
+/** Budget challenges: each published week's tables, and the final results. */
+function BudgetPastWeeks({ group, data, myId }: { group: GroupDetail; data: BudgetResults | null; myId: string }) {
   const [selected, setSelected] = useState(0);
-  const today = localToday();
-  const live = liveBudgetBoards(group, spending, today);
-
-  useEffect(() => {
-    api<{ weeks: BudgetSnapshot[]; final: BudgetSnapshot | null }>(`/groups/${group.id}/leaderboard`).then(setData, () => setData({ weeks: [], final: null }));
-  }, [group.id]);
   const snap = data?.weeks[selected];
 
   return (
@@ -200,31 +372,6 @@ function BudgetLeaderboardTab({ group, spending, myId }: { group: GroupDetail; s
           </>
         )}
       </section>
-      {group.status !== "archived" && (
-        <section className="card">
-          <h2>Live standings</h2>
-          <p className="muted small">Unofficial. Each week becomes official Sunday at 09:00 UTC; missed days then count as the full budget spent.</p>
-          {!live ? (
-            <p className="muted">The board starts on {group.startDate}.</p>
-          ) : (
-            <>
-              <div className="tabs" role="tablist" aria-label="Board">
-                <button role="tab" aria-selected={board === "week"} className={board === "week" ? "active" : ""} onClick={() => setBoard("week")}>
-                  This week so far
-                </button>
-                <button role="tab" aria-selected={board === "challenge"} className={board === "challenge" ? "active" : ""} onClick={() => setBoard("challenge")}>
-                  Whole challenge
-                </button>
-              </div>
-              {board === "week" ? (
-                <BudgetBoard rows={live.week} caption="This week so far" rowKeyPrefix={`${group.id}:${weekIdForDate(today)}`} highlightUserId={myId} />
-              ) : (
-                <BudgetBoard rows={live.challenge} caption="Whole challenge so far" rowKeyPrefix={`${group.id}:challenge`} highlightUserId={myId} />
-              )}
-            </>
-          )}
-        </section>
-      )}
     </div>
   );
 }
