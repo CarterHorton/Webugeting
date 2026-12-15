@@ -154,11 +154,11 @@ describe("CategorySettings", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(created), { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
     const onChange = vi.fn();
-    render(<CategorySettings setup={{ subcategories: [], essentials: {}, rules: [] }} onChange={onChange} />);
+    render(<CategorySettings setup={{ subcategories: [], essentials: {}, rules: [], monthlyBudgetCents: null }} onChange={onChange} />);
     fireEvent.change(screen.getByLabelText("New subcategory"), { target: { value: "Gym" } });
     fireEvent.change(screen.getByLabelText("Under"), { target: { value: "healthcare" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [created], essentials: {}, rules: [] }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [created], essentials: {}, rules: [], monthlyBudgetCents: null }));
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(JSON.parse(String(init.body))).toEqual({ label: "Gym", parentId: "healthcare" });
   });
@@ -167,9 +167,9 @@ describe("CategorySettings", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ healthcare: false }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const onChange = vi.fn();
-    render(<CategorySettings setup={{ subcategories: [], essentials: {}, rules: [] }} onChange={onChange} />);
+    render(<CategorySettings setup={{ subcategories: [], essentials: {}, rules: [], monthlyBudgetCents: null }} onChange={onChange} />);
     fireEvent.click(screen.getByRole("checkbox", { name: "Healthcare" }));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [], essentials: { healthcare: false }, rules: [] }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ subcategories: [], essentials: { healthcare: false }, rules: [], monthlyBudgetCents: null }));
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/me/spending/essentials");
     expect(JSON.parse(String(init.body))).toEqual({ healthcare: false });
@@ -287,5 +287,72 @@ describe("RecurringRules", () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith([created]));
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(JSON.parse(String(init.body))).toMatchObject({ amountCents: 1_500, categoryId: "hobbies", schedule: { every: "week", weekday: 5 } });
+  });
+});
+
+describe("the monthly budget", () => {
+  const today = new Date(2026, 11, 16, 12);
+  const me: Me = {
+    userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false,
+    privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user", appearance: { ...DEFAULT_APPEARANCE, reduceMotion: true }, onboarding: { status: "done", nextStep: null },
+  };
+
+  function server(budget: number | null) {
+    const puts: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/me") return reply(me);
+        if (url === "/api/me/spending/setup") return reply({ subcategories: [], essentials: {}, rules: [], monthlyBudgetCents: budget });
+        if (url.startsWith("/api/me/spending/entries")) return reply({ entries: [entry({ id: "s1", amountCents: 60_000, date: "2026-12-03" })], checkIns: [] });
+        if (url === "/api/me/spending/monthly-budget") {
+          const body = JSON.parse(String(init?.body)) as { amountCents: number | null };
+          puts.push(body);
+          return reply(body);
+        }
+        if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [] });
+        if (url === "/api/me/onboarding") return reply({ error: "Not found" }, 404);
+        if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
+        return reply([]);
+      }),
+    );
+    return { puts };
+  }
+
+  function renderAt(path: string) {
+    render(<MemoryRouter initialEntries={[path]}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it("shows what's left this month on Home", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(today);
+    server(120_000);
+    renderAt("/dashboard");
+    const card = await screen.findByRole("region", { name: "December budget" });
+    expect(await within(card).findByText("$600.00")).toBeTruthy();
+    expect(card.textContent).toContain("left of $1,200.00");
+    expect(card.textContent).toContain("16 days left · on pace");
+  });
+
+  it("offers to set one on Home when there's none", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(today);
+    server(null);
+    renderAt("/dashboard");
+    const card = await screen.findByRole("region", { name: "December budget" });
+    expect((await within(card).findByRole("link", { name: "Set a monthly budget →" })).getAttribute("href")).toBe("/spending");
+    expect(card.textContent).toContain("$600.00 spent in December");
+  });
+
+  it("is set and removed on the Budget page", async () => {
+    const { puts } = server(null);
+    renderAt("/spending");
+    fireEvent.change(await screen.findByLabelText("Monthly budget"), { target: { value: "1200" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set budget" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(puts).toEqual([{ amountCents: 120_000 }, { amountCents: null }]));
   });
 });

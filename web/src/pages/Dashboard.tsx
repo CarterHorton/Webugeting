@@ -13,6 +13,7 @@ import { InvitesCard } from "../components/InvitesCard";
 import { SectionPanel, type PanelSection } from "../components/SectionPanel";
 import { PersonalizeCard, WeeklyGoal } from "../components/OnboardingCards";
 import { PinnedChallenge } from "../components/PinnedChallenge";
+import { HomeBudget } from "../components/MonthlyBudget";
 import { useLogSheet } from "../components/LogSheet";
 import { useSocial } from "../lib/social";
 import { categoryBreakdown, localToday } from "../lib/stats";
@@ -151,7 +152,10 @@ export function Dashboard() {
       <h1>Hey @{me?.username}</h1>
       {loadError && <p className="error">{loadError}</p>}
       <InvitesCard social={social} onChange={reloadSocial} />
-      {me && <PinnedChallenge myId={me.userId} groups={groups} />}
+      <div className="home-top">
+        <HomeBudget />
+        {me && <PinnedChallenge myId={me.userId} groups={groups} />}
+      </div>
       <SectionPanel label="Dashboard sections" sections={sections} />
     </>
   );

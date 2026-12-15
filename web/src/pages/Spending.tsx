@@ -18,6 +18,7 @@ import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { CategoryBars } from "../components/CategoryBars";
 import { SectionPanel, type PanelSection } from "../components/SectionPanel";
+import { BudgetSummary, MonthlyBudgetForm } from "../components/MonthlyBudget";
 import { monthlyOverview, monthRange, type MonthlyOverview as Overview } from "../../../shared/overview";
 import { categoriesByRecentUse } from "../lib/budget";
 import { localToday, percentOf } from "../lib/stats";
@@ -26,6 +27,8 @@ export interface Setup {
   subcategories: PersonalSubcategory[];
   essentials: EssentialOverride;
   rules: RecurringRule[];
+  /** The private monthly budget; null when not set. */
+  monthlyBudgetCents: number | null;
 }
 
 /** Personal budgeting: log spending fast and see the month (docs/BUDGET_CHALLENGE.md §10). */
@@ -35,7 +38,7 @@ export function Spending() {
   const [entries, setEntries] = useState<SpendingEntry[]>([]);
   const [checkIns, setCheckIns] = useState<CheckIn[]>([]);
   const [earnings, setEarnings] = useState<PrivateEntry[]>([]);
-  const [setup, setSetup] = useState<Setup>({ subcategories: [], essentials: {}, rules: [] });
+  const [setup, setSetup] = useState<Setup>({ subcategories: [], essentials: {}, rules: [], monthlyBudgetCents: null });
   const [loadError, setLoadError] = useState("");
   const [groupSubs, setGroupSubs] = useState<GroupSubcategoryChoice[]>([]);
 
@@ -96,7 +99,24 @@ export function Spending() {
       : setup.subcategories.find((s) => s.id === e.subcategoryId)?.label;
 
   const sections: PanelSection[] = [
-    { id: "overview", label: "Overview", content: <MonthlyOverview overview={overview} /> },
+    {
+      id: "overview",
+      label: "Overview",
+      content: (
+        <>
+          <section className="card">
+            {setup.monthlyBudgetCents !== null && <BudgetSummary budgetCents={setup.monthlyBudgetCents} spentCents={overview.spentCents} today={today} />}
+            <MonthlyBudgetForm
+              key={setup.monthlyBudgetCents ?? "none"}
+              budgetCents={setup.monthlyBudgetCents}
+              onChange={(monthlyBudgetCents) => setSetup((prev) => ({ ...prev, monthlyBudgetCents }))}
+            />
+            <p className="muted small">Private: only you see it. It covers all spending, plus hustle costs.</p>
+          </section>
+          <MonthlyOverview overview={overview} />
+        </>
+      ),
+    },
     {
       id: "log",
       label: "Log spending",

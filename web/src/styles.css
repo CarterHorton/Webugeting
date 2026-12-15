@@ -854,3 +854,16 @@ button.nav-log svg { stroke-width: 2.4; }
 .pinned-rank { color: var(--text-primary); }
 .pinned-links { margin-top: 0.6rem; font-weight: 600; }
 .pinned-links a { text-decoration: none; }
+
+/* Monthly budget (components/MonthlyBudget.tsx) */
+.month-budget { display: flex; flex-direction: column; gap: 0.4rem; }
+.month-budget p { margin: 0; }
+.month-budget-left .mono { font-size: 2rem; font-weight: 700; letter-spacing: -0.03em; }
+.bar-fill.warn { background: var(--danger); }
+.home-budget { max-width: 560px; display: flex; flex-direction: column; gap: 0.5rem; }
+.home-budget > p { margin: 0; }
+.home-budget > a { font-weight: 600; text-decoration: none; }
+.home-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--gap); align-items: start; max-width: 1136px; }
+.home-top > .card { margin-bottom: 0; max-width: none; }
+.home-top + .panel-layout { margin-top: var(--gap); }
+.month-budget + form { margin-top: 1rem; }
