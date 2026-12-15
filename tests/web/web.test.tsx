@@ -187,7 +187,7 @@ describe("deleting the account in the app", () => {
       }),
     );
     render(
-      <MemoryRouter initialEntries={["/settings"]}>
+      <MemoryRouter initialEntries={["/settings?section=delete"]}>
         <AuthProvider>
           <App />
         </AuthProvider>
@@ -250,7 +250,7 @@ describe("log out of all devices", () => {
       }),
     );
     render(
-      <MemoryRouter initialEntries={["/settings"]}>
+      <MemoryRouter initialEntries={["/settings?section=devices"]}>
         <AuthProvider>
           <App />
         </AuthProvider>
@@ -372,6 +372,41 @@ describe("the homepage", () => {
     renderHome(me);
     expect(await screen.findByRole("heading", { name: "Hey @alice" })).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 1, name: /entrepreneurial spirit/ })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Top hustles" }));
     expect(await screen.findByRole("heading", { name: "Top 5 most profitable side hustles" })).toBeTruthy();
+  });
+});
+
+describe("signing out", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes to the homepage from a page that needs sign-in, not to the sign-in page", async () => {
+    const me: Me = { userId: "u1", username: "alice", displayName: "", bio: "", emailOptIn: false, hasPassword: true, hasGoogle: false, privacy: DEFAULT_PRIVACY, joinedAt: 0, role: "user", appearance: DEFAULT_APPEARANCE, onboarding: { status: "done", nextStep: null } };
+    let signedIn = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/auth/logout") {
+          signedIn = false;
+          return reply({ ok: true });
+        }
+        if (url === "/api/me") return signedIn ? reply(me) : reply({ error: "Please sign in" }, 401);
+        if (url === "/api/global/top-categories") return reply({ updatedAt: null, windowDays: 30, top: [] });
+        if (url === "/api/me/onboarding") return reply({ error: "nope" }, 404);
+        if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [] });
+        return reply([]);
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { level: 1, name: /entrepreneurial spirit/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
   });
 });

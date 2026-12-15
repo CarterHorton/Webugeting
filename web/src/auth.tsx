@@ -1,14 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Me } from "../../shared/types";
 import { api, ApiError, SESSION_ENDED_EVENT } from "./api";
-import { applyAppearance } from "./lib/appearance";
+import { applyAppearance, forgetAppearance } from "./lib/appearance";
 
 interface AuthState {
   me: Me | null;
   loading: boolean;
   refresh: () => Promise<void>;
   setMe: (me: Me | null) => void;
-  logout: () => Promise<void>;
+  /** Signs out, then runs `then` (usually a navigation) in the same transition as clearing the user. */
+  logout: (then?: () => void) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -32,10 +33,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  // The signed-in account's look wins; signed out, the device keeps the last one used.
+  // The signed-in account's look wins. Signed out (sign-out, an ended session, or a visit with no
+  // session), the page goes back to the default look so the next person doesn't get it.
   useEffect(() => {
     if (me) applyAppearance(me.appearance);
-  }, [me]);
+    else if (!loading) forgetAppearance();
+  }, [me, loading]);
 
   useEffect(() => {
     const ended = () => setMe(null);
@@ -43,9 +46,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(SESSION_ENDED_EVENT, ended);
   }, []);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (then?: () => void) => {
     await api("/auth/logout", { method: "POST", body: {} });
-    setMe(null);
+    // React Router navigates inside a transition. Clearing the user in that same transition makes
+    // both land together; otherwise a page's sign-in guard sees no user first and goes to /login.
+    startTransition(() => {
+      then?.();
+      setMe(null);
+    });
   }, []);
 
   return <AuthContext.Provider value={{ me, loading, refresh, setMe, logout }}>{children}</AuthContext.Provider>;

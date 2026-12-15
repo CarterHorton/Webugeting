@@ -17,7 +17,10 @@
   font-family: var(--font-sans);
   line-height: 1.5;
   color: var(--text-primary);
-  background: var(--surface-0);
+  /* On the root, not <body>: the root's background fills the whole window, however short the page. */
+  background-color: var(--surface-0);
+  background-image: var(--dot-grid);
+  background-size: 24px 24px;
 
   /* Sea (default accent) */
   --primary: #0E5A75;
@@ -119,7 +122,7 @@
 .mono, .num, .stat-value, .bar-value, kbd, code { font-family: var(--font-mono); }
 
 * { box-sizing: border-box; }
-body { margin: 0; background-image: var(--dot-grid); background-size: 24px 24px; }
+body { margin: 0; }
 main { max-width: 1120px; margin: 0 auto; padding: var(--pad) 1rem 4rem; }
 h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 0.5rem; }
 h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 0.75rem; }
@@ -261,7 +264,51 @@ blockquote { margin: 0.3rem 0 0; padding: 0.4rem 0.75rem; border-left: 3px solid
 @media (max-width: 700px) { .dm-layout { grid-template-columns: 1fr; } }
 
 .danger-zone { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--danger); }
+.danger-card { border-color: var(--danger); }
+.danger-card > .danger-zone { margin-top: 0; padding-top: 0; border-top: 0; }
 button.danger:not(.link) { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff !important; }
+
+/* ----- section panel (components/SectionPanel.tsx): one section of a page at a time ----- */
+.panel-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 1rem; align-items: start; margin-top: 1rem; }
+.panel-layout.collapsed { grid-template-columns: 56px minmax(0, 1fr); }
+.section-panel {
+  position: sticky; top: 1rem; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 0.5rem; display: flex; flex-direction: column; gap: 0.25rem;
+}
+.section-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.section-panel nav a {
+  display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0.5rem; border-radius: var(--radius-sm);
+  color: var(--text-secondary); text-decoration: none; font-size: 0.92rem;
+}
+.section-panel nav a:hover { color: var(--text-primary); background: var(--surface-2); }
+.section-panel nav a[aria-current="page"] { background: var(--tint); color: var(--tint-text); font-weight: 600; }
+.panel-mono {
+  flex-shrink: 0; width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em;
+}
+.section-panel nav a[aria-current="page"] .panel-mono { border-color: var(--primary); }
+.panel-collapse { align-self: flex-end; display: inline-flex; gap: 0.35rem; align-items: center; padding: 0.25rem 0.4rem !important; text-decoration: none !important; font-size: 0.82rem; }
+.panel-layout.collapsed .panel-collapse { align-self: center; }
+.panel-layout.collapsed .panel-label { display: none; }
+.panel-layout.collapsed .section-panel nav a { justify-content: center; padding: 0.35rem 0; }
+.panel-content > .card:last-child, .panel-content > .grid:last-child { margin-bottom: 0; }
+.panel-content > .grid > .card + .card { margin-top: 0; }
+.panel-close, .panel-drawer-button, .panel-scrim { display: none; }
+
+@media (max-width: 700px) {
+  .panel-layout, .panel-layout.collapsed { grid-template-columns: minmax(0, 1fr); }
+  .panel-drawer-button { display: inline-flex; gap: 0.5rem; align-items: center; justify-self: start; }
+  .section-panel {
+    position: fixed; z-index: 30; top: 0; bottom: 0; left: 0; width: min(280px, 85vw); border-radius: 0; border-width: 0 1px 0 0;
+    padding: 1rem 0.75rem; overflow-y: auto; transform: translateX(-100%); transition: transform var(--dur-base, 200ms) var(--ease, ease);
+  }
+  .section-panel.open { transform: none; }
+  .panel-collapse { display: none; }
+  .panel-close { display: inline-block; align-self: flex-end; margin-bottom: 0.5rem; }
+  .panel-layout.collapsed .panel-label { display: inline; }
+  .panel-layout.collapsed .section-panel nav a { justify-content: flex-start; padding: 0.4rem 0.5rem; }
+  .panel-scrim { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / 0.45); }
+}
 
 /* ----- admin ----- */
 .admin-layout { display: grid; grid-template-columns: minmax(220px, 1fr) 2.5fr; gap: 1rem; align-items: start; }
@@ -375,7 +422,9 @@ button.chip:disabled { opacity: 0.4; }
 .personalize .button { background: var(--primary); }
 .stat.goal { flex-direction: row; }
 
-/* ----- motion (kit v2). The reduce-motion rules above turn all of this off. ----- */
+/* ----- motion (kit v2). The reduce-motion rules above turn all of this off.
+   An element whose keyframes come from a separate animation-name needs longhands: the
+   production minifier turns a nameless `animation:` shorthand into `animation: none`. ----- */
 :root { --dur-fast: 120ms; --dur-base: 240ms; --dur-slow: 420ms; --ease: cubic-bezier(.2, .8, .2, 1); }
 @keyframes wb-in-fwd { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
 @keyframes wb-in-back { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
@@ -413,7 +462,7 @@ button.chip { transition: background-color var(--dur-base), color var(--dur-base
 button.chip:active:not(:disabled) { transform: scale(.97); }
 button.chip .tick { display: inline-block; animation: wb-pop var(--dur-base) var(--ease) both; }
 .segment, .swatch, .preview, .preview .bar-fill { transition: background-color var(--dur-base), border-color var(--dur-base), color var(--dur-base), box-shadow var(--dur-base); }
-body, .card, .topbar { transition: background-color var(--dur-slow), border-color var(--dur-slow), color var(--dur-slow); }
+:root, .card, .topbar { transition: background-color var(--dur-slow), border-color var(--dur-slow), color var(--dur-slow); }
 .suggestions > li { animation: wb-rise var(--dur-slow) var(--ease) both; animation-delay: calc(150ms + var(--i, 0) * 110ms); }
 
 .ob-done .mark .bar { transform-box: fill-box; transform-origin: bottom; animation: wb-grow 520ms var(--ease) both; }
@@ -503,7 +552,7 @@ main.wide { max-width: none; padding: 0; }
   .lp-stage { display: block; position: absolute; inset: 0; pointer-events: none; animation: lp-blur .9s ease-in-out 2.45s both; }
   .lp-podium { position: absolute; left: 50%; bottom: 12%; width: 0; height: 0; }
   .lp-racers { position: absolute; left: -230px; bottom: 0; display: flex; align-items: flex-end; gap: 28px; transform: skewX(-10deg); }
-  .lp-racer { position: relative; width: 128px; display: flex; align-items: flex-end; animation: 1.15s cubic-bezier(.2,.75,.25,1) both; }
+  .lp-racer { position: relative; width: 128px; display: flex; align-items: flex-end; animation-duration: 1.15s; animation-timing-function: cubic-bezier(.2,.75,.25,1); animation-fill-mode: both; }
   .lp-r1 { height: 300px; animation-name: lp-in1; }
   .lp-r2 { height: 400px; animation-name: lp-in2; }
   .lp-r3 { height: 200px; animation-name: lp-in3; }
@@ -513,7 +562,7 @@ main.wide { max-width: none; padding: 0; }
   }
   .lp-r2 .lp-streak { width: 70vw; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--logo-accent) 35%, transparent)); }
   .lp-r3 .lp-streak { width: 50vw; }
-  .lp-bar { width: 100%; height: 100%; border-radius: 8px; background: var(--logo-side); transform-origin: 50% 100%; animation: 1.1s ease-in-out 1.1s both; }
+  .lp-bar { width: 100%; height: 100%; border-radius: 8px; background: var(--logo-side); transform-origin: 50% 100%; animation-duration: 1.1s; animation-timing-function: ease-in-out; animation-delay: 1.1s; animation-fill-mode: both; }
   .lp-b1 { animation-name: lp-up1; }
   .lp-b2 { animation-name: lp-up2; background: var(--logo-accent); }
   .lp-b3 { animation-name: lp-up3; }
@@ -557,7 +606,7 @@ main.wide { max-width: none; padding: 0; }
 /* Bars start low and the coin hidden until the board scrolls into view (.play), then they bounce up. */
 .lp-mb { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(.05); }
 .lp-mcoin { opacity: 0; }
-.lp-board.play .lp-mb { transform: none; animation: 1.5s ease-in-out both; }
+.lp-board.play .lp-mb { transform: none; animation-duration: 1.5s; animation-timing-function: ease-in-out; animation-fill-mode: both; }
 .lp-board.play .lp-mb3 { animation-name: lp-k3; }
 .lp-board.play .lp-mb2 { animation-name: lp-k2; }
 .lp-board.play .lp-mb1 { animation-name: lp-k1; }

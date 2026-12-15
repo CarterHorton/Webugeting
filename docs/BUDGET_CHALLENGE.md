@@ -40,10 +40,10 @@ To support it, the app also becomes a small **personal budgeting app**: you can 
 
 ### Earnings ledger (existing)
 - Unchanged for hustle entries, including the inline **"Spent"** field in profit groups (hustle costs stay where they are; no migration).
-- New entry type **"Job / other income"**: private only. Never shared with any group, never on profiles, never in global stats. It feeds only the owner's personal budgeting views.
+- New entry type **"Job / other income"**: private only, dated like spending entries (at most 90 days back, not locked by published weeks). Never shared with any group, never on profiles, never in global stats. It feeds only the owner's personal budgeting views.
 
 ### Spending ledger (new)
-- A spending entry has: amount (cents, same limits as earnings: $0.01 to $1,000,000), date (same date rules as earnings), base category, optional subcategory, optional note, a **"share this"** checkbox (off by default), and whether it came from a recurring rule.
+- A spending entry has: amount (cents, same limits as earnings: $0.01 to $1,000,000), date (up to one day ahead and at most 90 days back; not locked by published weeks, since a challenge refuses days in weeks it has published, so a late entry never changes a result; decided 2026-12-14), base category, optional subcategory, optional note, a **"share this"** checkbox (off by default), and whether it came from a recurring rule.
 - **Hustle costs** logged in the earnings ledger's "Spent" field also appear in the spending views, labeled **Hustle**. They are personal-budget data only; they never count in budget challenges.
 - **Every spending entry counts in every active budget challenge the user is in.** There are no per-group checkboxes (unticking a group would be a way to hide a purchase). "Share this" controls only whether the entry's details appear in the group's activity feed.
 

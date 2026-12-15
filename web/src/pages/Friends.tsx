@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import type { PersonRef } from "../../../shared/types";
 import { api, errorText } from "../api";
+import { SectionPanel, type PanelSection } from "../components/SectionPanel";
 import { useSocial } from "../lib/social";
 
 export function Friends() {
@@ -37,49 +38,12 @@ export function Friends() {
 
   if (!social) return <p className="muted">Loading…</p>;
 
-  return (
-    <>
-      <h1>Friends</h1>
-            <div className="grid">
-        <section className="card">
-          <h2>Add a friend</h2>
-          <form onSubmit={add} className="row">
-            <input aria-label="Username" className="grow" placeholder="@username" value={username} onChange={(e) => setUsername(e.target.value)} />
-            <button type="submit" disabled={!username.trim()}>Send request</button>
-          </form>
-          {msg && <p className={msg.kind === "ok" ? "success" : "error"} role="status">{msg.text}</p>}
-
-          {social.incoming.length > 0 && (
-            <>
-              <h3>Requests for you</h3>
-              <ul className="list">
-                {social.incoming.map((p) => (
-                  <li key={p.userId} className="row spread">
-                    <Link to={`/u/${p.username}`}>@{p.username}</Link>
-                    <span className="row">
-                      <button onClick={() => run(() => api(`/friends/requests/${p.userId}/accept`, { body: {} }), `You and @${p.username} are now friends.`)}>Accept</button>
-                      <button className="link" onClick={() => remove(p, "Declined")}>Decline</button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {social.outgoing.length > 0 && (
-            <>
-              <h3>Waiting for a reply</h3>
-              <ul className="list">
-                {social.outgoing.map((p) => (
-                  <li key={p.userId} className="row spread">
-                    <Link to={`/u/${p.username}`}>@{p.username}</Link>
-                    <button className="link" onClick={() => remove(p, "Cancelled the request to")}>Cancel</button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </section>
-
+  const message = msg && <p className={msg.kind === "ok" ? "success" : "error"} role="status">{msg.text}</p>;
+  const sections: PanelSection[] = [
+    {
+      id: "friends",
+      label: `Your friends (${social.friends.length})`,
+      content: (
         <section className="card">
           <h2>Your friends ({social.friends.length})</h2>
           {social.friends.length === 0 ? (
@@ -98,7 +62,66 @@ export function Friends() {
             </ul>
           )}
         </section>
-
+      ),
+    },
+    {
+      id: "requests",
+      label: `Requests (${social.incoming.length})`,
+      content: (
+        <section className="card">
+          <h2>Requests for you</h2>
+          {message}
+          {social.incoming.length === 0 ? (
+            <p className="muted">No friend requests right now.</p>
+          ) : (
+            <>
+              <ul className="list">
+                {social.incoming.map((p) => (
+                  <li key={p.userId} className="row spread">
+                    <Link to={`/u/${p.username}`}>@{p.username}</Link>
+                    <span className="row">
+                      <button onClick={() => run(() => api(`/friends/requests/${p.userId}/accept`, { body: {} }), `You and @${p.username} are now friends.`)}>Accept</button>
+                      <button className="link" onClick={() => remove(p, "Declined")}>Decline</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      ),
+    },
+    {
+      id: "add",
+      label: "Add a friend",
+      content: (
+        <section className="card">
+          <h2>Add a friend</h2>
+          <form onSubmit={add} className="row">
+            <input aria-label="Username" className="grow" placeholder="@username" value={username} onChange={(e) => setUsername(e.target.value)} />
+            <button type="submit" disabled={!username.trim()}>Send request</button>
+          </form>
+          {message}
+          {social.outgoing.length > 0 && (
+            <>
+              <h3>Waiting for a reply</h3>
+              <ul className="list">
+                {social.outgoing.map((p) => (
+                  <li key={p.userId} className="row spread">
+                    <Link to={`/u/${p.username}`}>@{p.username}</Link>
+                    <button className="link" onClick={() => remove(p, "Cancelled the request to")}>Cancel</button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      ),
+    },
+    {
+      id: "blocked",
+      label: "Blocked",
+      content: (
         <section className="card">
           <h2>Blocked</h2>
           <p className="muted small">
@@ -117,7 +140,14 @@ export function Friends() {
             </ul>
           )}
         </section>
-      </div>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <h1>Friends</h1>
+      <SectionPanel label="Friends sections" sections={sections} defaultId={social.incoming.length > 0 ? "requests" : "friends"} />
     </>
   );
 }

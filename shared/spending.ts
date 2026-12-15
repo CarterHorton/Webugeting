@@ -1,7 +1,7 @@
 import { validateAmountCents } from "./money";
 import { err, ok, type Result } from "./result";
 import { isSpendingCategoryId, NON_ESSENTIAL_IDS, type PersonalSubcategory, type SpendingCategoryId } from "./spending-categories";
-import { addDays, validateEntryDate, type DateWindow } from "./time";
+import { addDays, validatePersonalEntryDate, type DateWindow } from "./time";
 import { NOTE_MAX } from "./validation";
 
 /**
@@ -49,7 +49,7 @@ export function validateSpendingInput(
   if (!details.ok) return details;
   const r = raw as Record<string, unknown>;
   if (typeof r.date !== "string") return err("Invalid date");
-  const date = validateEntryDate(r.date, now);
+  const date = validatePersonalEntryDate(r.date, now);
   if (!date.ok) return date;
   const { amountCents, ...rest } = details.value;
   return ok({ amountCents, date: date.value, ...rest });

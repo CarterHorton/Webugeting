@@ -121,3 +121,23 @@ export function validateEntryDate(date: string, now: number, window?: DateWindow
   }
   return ok(date);
 }
+
+/**
+ * How far back private budgeting entries (spending, job / other income) may be dated, added or
+ * removed. They aren't locked by published weeks: a challenge refuses days in weeks it has
+ * published, so a late entry stays in the user's own views and never changes a result.
+ */
+export const PERSONAL_HISTORY_DAYS = 90;
+
+/** True when a private budgeting entry dated `date` can still be added, changed or removed. */
+export function isWithinPersonalHistory(date: string, now: number): boolean {
+  return date >= addDays(toIsoDate(now), -PERSONAL_HISTORY_DAYS);
+}
+
+/** Date rules for a private budgeting entry: up to one day ahead, at most 90 days back. */
+export function validatePersonalEntryDate(date: string, now: number): Result<string> {
+  if (!isValidIsoDate(date)) return err("Invalid date");
+  if (date > addDays(toIsoDate(now), FUTURE_ENTRY_GRACE_DAYS)) return err("Entries cannot be dated in the future");
+  if (!isWithinPersonalHistory(date, now)) return err(`Entries can be dated at most ${PERSONAL_HISTORY_DAYS} days back`);
+  return ok(date);
+}

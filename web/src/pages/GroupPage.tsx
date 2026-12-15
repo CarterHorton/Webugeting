@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { categoryLabel, type Category } from "../../../shared/categories";
 import { metricFor, scoredEntries, type RankingMetric, type WeeklySnapshot } from "../../../shared/leaderboard";
 import { formatCents, parseDollarsToCents } from "../../../shared/money";
@@ -16,20 +16,17 @@ import { BUDGET_PERIOD_PHRASE } from "../components/JoinBudget";
 import { CategoryBars } from "../components/CategoryBars";
 import { Chat } from "../components/Chat";
 import { RankTable } from "../components/RankTable";
+import { SectionPanel, type PanelSection } from "../components/SectionPanel";
 import { budgetCategoryLabel, budgetCategoryTotals, liveBudgetBoards } from "../lib/budget-board";
 import { useSocial } from "../lib/social";
 import { categoryBreakdown, liveWeekStandings, localToday } from "../lib/stats";
 
-const TABS = ["leaderboard", "activity", "chat", "members"] as const;
-type Tab = (typeof TABS)[number];
 
 const valueLabel = (m: RankingMetric | undefined) => (m === "profit" ? "Profit" : "Earned");
 
 export function GroupPage() {
   const { id = "" } = useParams();
   const { me } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const tab = (TABS as readonly string[]).includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "leaderboard";
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [entries, setEntries] = useState<GroupEntry[]>([]);
   /** Budget challenges: members' counting days and shared entries. */
@@ -51,29 +48,22 @@ export function GroupPage() {
   if (error) return <p className="error">{error}</p>;
   if (!group || !me) return <p className="muted">Loading…</p>;
 
-  return (
-    <>
-      <div className="row spread">
-        <div>
-          <h1>{group.name} <span className={`badge ${group.status}`}>{group.status}</span></h1>
-          <p className="muted">
-            {CHALLENGE_TYPE_LABEL[group.type]} · {group.startDate} → {group.endDate} · {group.members.length} member{group.members.length === 1 ? "" : "s"} ·{" "}
-            {group.budgetRules ? budgetRulesSentence(group.budgetRules) : group.trackExpenses ? "ranked by profit (earned − spent)" : "ranked by money earned"}
-          </p>
-          {group.description && <p>{group.description}</p>}
-        </div>
-      </div>
-      <nav className="tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setParams({ tab: t })}>
-            {t[0]?.toUpperCase() + t.slice(1)}
-          </button>
-        ))}
-      </nav>
-      {tab === "leaderboard" &&
-        (group.type === "budget" ? <BudgetLeaderboardTab group={group} spending={spending} myId={me.userId} /> : <LeaderboardTab group={group} entries={entries} myId={me.userId} />)}
-      {tab === "activity" && (group.type === "budget" ? <BudgetActivityTab group={group} spending={spending} /> : <ActivityTab group={group} entries={entries} />)}
-      {tab === "chat" && (
+  const sections: PanelSection[] = [
+    {
+      id: "leaderboard",
+      label: "Leaderboard",
+      content:
+        group.type === "budget" ? <BudgetLeaderboardTab group={group} spending={spending} myId={me.userId} /> : <LeaderboardTab group={group} entries={entries} myId={me.userId} />,
+    },
+    {
+      id: "activity",
+      label: "Activity",
+      content: group.type === "budget" ? <BudgetActivityTab group={group} spending={spending} /> : <ActivityTab group={group} entries={entries} />,
+    },
+    {
+      id: "chat",
+      label: "Chat",
+      content: (
         <Chat
           messagesPath={`/groups/${group.id}/messages`}
           socketPath={`/groups/${group.id}/chat`}
@@ -88,8 +78,25 @@ export function GroupPage() {
           reportTarget={{ kind: "group", groupId: group.id }}
           onBlocked={() => void reloadSocial()}
         />
-      )}
-      {tab === "members" && <MembersTab group={group} setGroup={setGroup} myId={me.userId} hasEntries={entries.length > 0} />}
+      ),
+    },
+    { id: "members", label: "Members", content: <MembersTab group={group} setGroup={setGroup} myId={me.userId} hasEntries={entries.length > 0} /> },
+  ];
+
+  return (
+    <>
+      <div className="row spread">
+        <div>
+          <h1>{group.name} <span className={`badge ${group.status}`}>{group.status}</span></h1>
+          <p className="muted">
+            {CHALLENGE_TYPE_LABEL[group.type]} · {group.startDate} → {group.endDate} · {group.members.length} member{group.members.length === 1 ? "" : "s"} ·{" "}
+            {group.budgetRules ? budgetRulesSentence(group.budgetRules) : group.trackExpenses ? "ranked by profit (earned − spent)" : "ranked by money earned"}
+          </p>
+          {group.description && <p>{group.description}</p>}
+        </div>
+      </div>
+      {/* Sections keep the old ?tab= links working (invites and the create flow use them). */}
+      <SectionPanel label="Challenge sections" param="tab" sections={sections} />
     </>
   );
 }

@@ -6,6 +6,7 @@ import { BIO_MAX, DISPLAY_NAME_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { useAuth } from "../auth";
 import { PrivacyAudiences } from "../components/PrivacyAudiences";
+import { SectionPanel, type PanelSection } from "../components/SectionPanel";
 
 
 export function Settings() {
@@ -28,48 +29,94 @@ export function Settings() {
   }
 
   if (!me) return null;
+  const saveRow = (
+    <>
+      {status && <p role="status">{status}</p>}
+      <button type="submit">Save</button>
+    </>
+  );
+  const sections: PanelSection[] = [
+    {
+      id: "profile",
+      label: "Profile",
+      content: (
+        <section className="card">
+          <h2>Profile</h2>
+          <form onSubmit={save} className="stack">
+            <label>
+              Display name
+              <input value={displayName} maxLength={DISPLAY_NAME_MAX} onChange={(e) => setDisplayName(e.target.value)} />
+            </label>
+            <label>
+              Bio
+              <textarea value={bio} maxLength={BIO_MAX} rows={3} onChange={(e) => setBio(e.target.value)} />
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={emailOptIn} onChange={(e) => setEmailOptIn(e.target.checked)} />
+              Email me weekly leaderboard results
+            </label>
+            {saveRow}
+          </form>
+        </section>
+      ),
+    },
+    {
+      id: "privacy",
+      label: "Privacy",
+      content: (
+        <section className="card">
+          <h2>Privacy</h2>
+          <form onSubmit={save} className="stack">
+            <p className="muted small">
+              Choose who sees each item on your profile (<Link to={`/u/${me.username}`}>@{me.username}</Link>): people in a challenge with you, your friends, or anyone (public). Everything is hidden by default, and people you block never see any of it. Group members always see what you share with that group. Chats are never public.
+            </p>
+            <PrivacyAudiences caption="Profile" items={PROFILE_ITEMS} value={privacy} onChange={setPrivacy} />
+            <PrivacyAudiences caption="Budget" items={BUDGET_ITEMS} value={privacy} onChange={setPrivacy} />
+            <ul className="muted small">
+              <li>Members of a budget challenge you're in always see your budget, % used and $ spent there: the game needs them.</li>
+              <li>Spending totals for group members: each budget challenge sees your counting spending split by category. Untick it and it sees only your total. For friends and the public: this month's non-essential totals on your profile.</li>
+              <li>Essentials (unless a challenge counts everything), income, notes on entries you didn't share and your own subcategory names are never shown to anyone.</li>
+            </ul>
+            {saveRow}
+          </form>
+        </section>
+      ),
+    },
+    {
+      id: "personalize",
+      label: "Personalize",
+      content: (
+        <section className="card">
+          <h2>Personalize</h2>
+          <p>
+            <Link to="/welcome">Edit your skills, interests, weekly goal, look and privacy preset</Link>
+          </p>
+        </section>
+      ),
+    },
+    {
+      id: "sign-in",
+      label: "Sign-in methods",
+      content: (
+        <section className="card">
+          <h2>Sign-in methods</h2>
+          {status && <p role="status">{status}</p>}
+          <p>Password: {me.hasPassword ? "set" : "not set (Google only)"}</p>
+          <p>
+            Google: {me.hasGoogle ? "linked" : <a href="/api/auth/google?mode=link">Link Google account</a>}
+          </p>
+        </section>
+      ),
+    },
+    { id: "devices", label: "Devices", content: <section className="card"><LogOutEverywhere /></section> },
+    { id: "delete", label: "Delete account", content: <section className="card danger-card"><DeleteAccount me={me} /></section> },
+  ];
   return (
-    <section className="card narrow">
+    <>
       <h1>Settings</h1>
-      <form onSubmit={save} className="stack">
-        <label>
-          Display name
-          <input value={displayName} maxLength={DISPLAY_NAME_MAX} onChange={(e) => setDisplayName(e.target.value)} />
-        </label>
-        <label>
-          Bio
-          <textarea value={bio} maxLength={BIO_MAX} rows={3} onChange={(e) => setBio(e.target.value)} />
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={emailOptIn} onChange={(e) => setEmailOptIn(e.target.checked)} />
-          Email me weekly leaderboard results
-        </label>
-        <h2>Privacy</h2>
-        <p className="muted small">
-          Choose who sees each item on your profile (<Link to={`/u/${me.username}`}>@{me.username}</Link>): people in a challenge with you, your friends, or anyone (public). Everything is hidden by default, and people you block never see any of it. Group members always see what you share with that group. Chats are never public.
-        </p>
-        <PrivacyAudiences caption="Profile" items={PROFILE_ITEMS} value={privacy} onChange={setPrivacy} />
-        <PrivacyAudiences caption="Budget" items={BUDGET_ITEMS} value={privacy} onChange={setPrivacy} />
-        <ul className="muted small">
-          <li>Members of a budget challenge you're in always see your budget, % used and $ spent there: the game needs them.</li>
-          <li>Spending totals for group members: each budget challenge sees your counting spending split by category. Untick it and it sees only your total. For friends and the public: this month's non-essential totals on your profile.</li>
-          <li>Essentials (unless a challenge counts everything), income, notes on entries you didn't share and your own subcategory names are never shown to anyone.</li>
-        </ul>
-        {status && <p role="status">{status}</p>}
-        <button type="submit">Save</button>
-      </form>
-      <h2>Personalize</h2>
-      <p>
-        <Link to="/welcome">Edit your skills, interests, weekly goal, look and privacy preset</Link>
-      </p>
-      <h2>Sign-in methods</h2>
-      <p>Password: {me.hasPassword ? "set" : "not set (Google only)"}</p>
-      <p>
-        Google: {me.hasGoogle ? "linked" : <a href="/api/auth/google?mode=link">Link Google account</a>}
-      </p>
-      <LogOutEverywhere />
-      <DeleteAccount me={me} />
-    </section>
+      {/* Coming back from linking Google lands on the sign-in methods. */}
+      <SectionPanel label="Settings sections" sections={sections} defaultId={params.get("linked") ? "sign-in" : "profile"} />
+    </>
   );
 }
 

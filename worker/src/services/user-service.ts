@@ -21,8 +21,8 @@ import { DEFAULT_PRIVACY, sanitizePrivacy, STRANGER, toPublicProfile, type Budge
 import { monthlyOverview, monthRange } from "../../../shared/overview";
 import { noSpendStreak } from "../../../shared/spending";
 import { NON_ESSENTIAL_IDS } from "../../../shared/spending-categories";
-import { hustleEntries } from "../../../shared/income";
-import { addDays, isEntryDateLocked, toIsoDate } from "../../../shared/time";
+import { hustleEntries, isIncomeEntry } from "../../../shared/income";
+import { addDays, isEntryDateLocked, isWithinPersonalHistory, toIsoDate } from "../../../shared/time";
 import type { AdminUserSummary, Me, OnboardingSummary, OnboardingView, PrivateEntry, Suspension } from "../../../shared/types";
 import { BIO_MAX } from "../../../shared/validation";
 import { AppError, badRequest, conflict, notFound } from "../errors";
@@ -31,7 +31,7 @@ import { isClientLocked, recordAttempt, type LoginBook } from "./lockout";
 import { PasswordResetService } from "./password-reset";
 import { InboxService } from "./direct-chat-service";
 import { SocialService } from "./social-service";
-import { SpendingService } from "./spending-service";
+import { SpendingService, TOO_OLD } from "./spending-service";
 
 export interface UserRecord {
   userId: string;
@@ -421,7 +421,10 @@ export class UserService {
   async deleteEntry(id: string, now: number): Promise<PrivateEntry> {
     const e = await this.store.get<PrivateEntry>(`entry:${id}`);
     if (!e) throw notFound("Entry not found");
-    if (isEntryDateLocked(e.date, now)) {
+    // Private income never reaches a challenge, so only the 90-day window applies to it.
+    if (isIncomeEntry(e)) {
+      if (!isWithinPersonalHistory(e.date, now)) throw badRequest(TOO_OLD);
+    } else if (isEntryDateLocked(e.date, now)) {
       throw badRequest("That week's leaderboard has already been published; its entries are locked");
     }
     await this.store.delete(`entry:${id}`);

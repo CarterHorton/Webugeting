@@ -6,7 +6,17 @@ import {
   type PersonalSubcategory,
 } from "../../../shared/spending-categories";
 import { dueDates, MAX_RECURRING_RULES, validateRecurringInput, type RecurringRule } from "../../../shared/recurring";
-import { addDays, DAY_MS, isEntryDateLocked, isoDateToMs, toIsoDate, validateEntryDate, type DateWindow } from "../../../shared/time";
+import {
+  addDays,
+  DAY_MS,
+  isEntryDateLocked,
+  isoDateToMs,
+  isWithinPersonalHistory,
+  PERSONAL_HISTORY_DAYS,
+  toIsoDate,
+  validateEntryDate,
+  type DateWindow,
+} from "../../../shared/time";
 import { badRequest, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 
@@ -36,6 +46,7 @@ export interface SpendingSetup {
 export const MAX_RANGE_DAYS = 400;
 
 const LOCKED = "That week's leaderboard has already been published; its entries are locked";
+export const TOO_OLD = `Entries older than ${PERSONAL_HISTORY_DAYS} days can't be changed`;
 
 export class SpendingService {
   constructor(
@@ -74,7 +85,8 @@ export class SpendingService {
     const key = entryKey(date, id);
     const e = await this.store.get<SpendingEntry>(key);
     if (!e) throw notFound("Entry not found");
-    if (isEntryDateLocked(e.date, now)) throw badRequest(LOCKED);
+    // Not locked by published weeks: challenges keep what they already have (budget-sync.ts).
+    if (!isWithinPersonalHistory(e.date, now)) throw badRequest(TOO_OLD);
     await this.store.delete(key);
     return e;
   }

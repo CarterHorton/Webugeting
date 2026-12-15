@@ -1,6 +1,6 @@
 import { validateAmountCents } from "./money";
 import { err, ok, type Result } from "./result";
-import { validateEntryDate } from "./time";
+import { validatePersonalEntryDate } from "./time";
 import type { PrivateEntry } from "./types";
 import { NOTE_MAX } from "./validation";
 
@@ -25,7 +25,7 @@ export function validateIncomeInput(raw: unknown, now: number): Result<IncomeInp
   const amount = validateAmountCents(r.amountCents);
   if (!amount.ok) return amount;
   if (typeof r.date !== "string") return err("Invalid date");
-  const date = validateEntryDate(r.date, now);
+  const date = validatePersonalEntryDate(r.date, now);
   if (!date.ok) return date;
   const note = typeof r.note === "string" ? r.note.trim() : "";
   if (note.length > NOTE_MAX) return err(`Notes are limited to ${NOTE_MAX} characters`);

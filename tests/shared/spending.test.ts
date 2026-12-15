@@ -68,12 +68,14 @@ describe("spending entries", () => {
     expect(validateSpendingInput({ amountCents: 450, date: "2026-12-14", categoryId: "freelance" }, now, []).ok).toBe(false);
   });
 
-  it("uses the same date rules: one day ahead at most, nothing in a published week", () => {
+  it("takes dates from 90 days back to one day ahead, published weeks included", () => {
     expect(validateSpendingInput({ amountCents: 1, date: "2026-12-15", categoryId: "other" }, now, []).ok).toBe(true);
     expect(validateSpendingInput({ amountCents: 1, date: "2026-12-16", categoryId: "other" }, now, []).ok).toBe(false);
-    expect(validateSpendingInput({ amountCents: 1, date: "2026-12-12", categoryId: "other" }, now, [])).toEqual({
+    expect(validateSpendingInput({ amountCents: 1, date: "2026-12-12", categoryId: "other" }, now, []).ok).toBe(true);
+    expect(validateSpendingInput({ amountCents: 1, date: "2026-09-15", categoryId: "other" }, now, []).ok).toBe(true);
+    expect(validateSpendingInput({ amountCents: 1, date: "2026-09-14", categoryId: "other" }, now, [])).toEqual({
       ok: false,
-      error: "That week's leaderboard has already been published; its entries are locked",
+      error: "Entries can be dated at most 90 days back",
     });
   });
 

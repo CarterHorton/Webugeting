@@ -242,7 +242,7 @@ describe("the hustle dashboard", () => {
       }),
     );
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
+      <MemoryRouter initialEntries={["/dashboard?section=entries"]}>
         <AuthProvider>
           <App />
         </AuthProvider>

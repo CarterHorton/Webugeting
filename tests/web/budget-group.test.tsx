@@ -128,7 +128,7 @@ describe("a budget challenge's group page", () => {
     const totals = await screen.findByRole("figure");
     expect(totals.textContent).toContain("Not split by category");
     expect(totals.textContent).toContain("$9.00");
-    fireEvent.click(screen.getByRole("tab", { name: "Leaderboard" }));
+    fireEvent.click(screen.getByRole("link", { name: "Leaderboard" }));
     const board = await screen.findByRole("table", { name: "This week so far" });
     const bob = within(board).getAllByRole("row").find((r) => r.textContent?.includes("@bob")) as HTMLElement;
     expect(cells(bob)[2]).toBe("$29.00 / $30.00"); // Dec 6-7 before he joined count in full ($10 each), plus $9.00
