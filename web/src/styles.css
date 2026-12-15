@@ -804,6 +804,15 @@ button.nav-log svg { stroke-width: 2.4; }
   background: var(--glow); color: var(--surface-0); font-size: 0.72rem; font-weight: 700; margin-left: auto;
 }
 .app-nav-foot { margin-top: auto; display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem; color: var(--text-secondary); text-decoration: none; font-size: 0.92rem; border-radius: var(--radius-sm); }
+/* Between phone and desktop widths the sidebar is an icon rail, leaving room for the page. */
+@media (min-width: 701px) and (max-width: 1080px) {
+  .app-shell { grid-template-columns: 72px minmax(0, 1fr); }
+  .app-nav { padding: 1rem 0.5rem; }
+  .app-nav-brand, .nav-log-key, .app-nav-user { display: none; }
+  .app-nav .tab-label, .nav-log-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .app-nav .tab, button.nav-log, .app-nav-foot { justify-content: center; padding-left: 0; padding-right: 0; }
+  .app-nav .tab-badge { position: absolute; top: 0.1rem; right: 0.1rem; margin: 0; }
+}
 .app-nav-foot:hover { color: var(--text-primary); background: var(--surface-2); }
 .avatar {
   width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border-radius: var(--radius-sm);

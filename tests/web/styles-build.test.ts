@@ -55,6 +55,9 @@ describe("styles.css after production minification", () => {
     expect(rulesFor(".chat-form input").some((d) => d.includes("min-width:0"))).toBe(true);
   });
 
+  it("turns the sidebar into an icon rail between phone and desktop widths", () => {
+    expect(css).toMatch(/@media \(width>=701px\) and \(width<=1080px\)\{\.app-shell\{grid-template-columns:72px/);
+  });
 });
 
 describe("tables in web/src", () => {

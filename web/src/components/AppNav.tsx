@@ -85,7 +85,7 @@ export function AppNav({ me }: { me: Me }) {
       </nav>
       <Link to="/me" className="app-nav-foot">
         <span className="avatar" aria-hidden="true">{me.username.slice(0, 2).toUpperCase()}</span>
-        <span>@{me.username}</span>
+        <span className="app-nav-user">@{me.username}</span>
       </Link>
     </aside>
   );
