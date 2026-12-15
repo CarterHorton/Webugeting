@@ -621,6 +621,13 @@ router.on("PUT", "/api/me/spending/essentials", async (ctx) => {
   return json(await unwrap(userObj(ctx.env, s.userId).setSpendingEssentials(await readJson(ctx.request))));
 });
 
+/** The private monthly budget (shared/monthly-budget.ts): `{ amountCents }`, null to clear it. */
+router.on("PUT", "/api/me/spending/monthly-budget", async (ctx) => {
+  const s = await requireSession(ctx);
+  const amountCents = await unwrap(userObj(ctx.env, s.userId).setMonthlyBudget(await readJson(ctx.request)));
+  return json({ amountCents });
+});
+
 /** Recurring spending: saved on the user, who is then listed for the daily job (worker/src/cron.ts). */
 router.on("POST", "/api/me/spending/rules", async (ctx) => {
   const s = await requireSession(ctx);

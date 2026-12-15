@@ -17,6 +17,7 @@ import {
   validateEntryDate,
   type DateWindow,
 } from "../../../shared/time";
+import { validateMonthlyBudget } from "../../../shared/monthly-budget";
 import { badRequest, notFound } from "../errors";
 import type { EncryptedStore } from "../storage/encrypted-store";
 
@@ -28,6 +29,7 @@ import type { EncryptedStore } from "../storage/encrypted-store";
  * - `checkin:<date>`          check-ins ("No counted spending today")
  * - `spendcats`               personal subcategories (one list)
  * - `essentials`              the private essential/non-essential override
+ * - `monthbudget`             the private monthly budget, in cents (shared/monthly-budget.ts)
  * - `rule:<ruleId>`           recurring spending rules; their entries use the id `<ruleId>-<date>`
  */
 /** A user's spending and check-ins for a date range (shared/spending.ts `DayLedger`). */
@@ -40,6 +42,8 @@ export interface SpendingSetup {
   subcategories: PersonalSubcategory[];
   essentials: EssentialOverride;
   rules: RecurringRule[];
+  /** The private monthly budget; null when not set. */
+  monthlyBudgetCents: number | null;
 }
 
 /** Longest date range one listing may cover. */
@@ -118,6 +122,7 @@ export class SpendingService {
       subcategories: await this.subcategories(),
       essentials: (await this.store.get<EssentialOverride>("essentials")) ?? {},
       rules: await this.rules(),
+      monthlyBudgetCents: (await this.store.get<number>("monthbudget")) ?? null,
     };
   }
 
@@ -144,6 +149,15 @@ export class SpendingService {
     const v = validateEssentialOverride(raw);
     if (!v.ok) throw badRequest(v.error);
     await this.store.put("essentials", v.value);
+    return v.value;
+  }
+
+  async setMonthlyBudget(raw: unknown): Promise<number | null> {
+    await this.requireActive();
+    const v = validateMonthlyBudget(raw);
+    if (!v.ok) throw badRequest(v.error);
+    if (v.value === null) await this.store.delete("monthbudget");
+    else await this.store.put("monthbudget", v.value);
     return v.value;
   }
 

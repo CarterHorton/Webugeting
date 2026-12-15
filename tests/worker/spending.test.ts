@@ -69,6 +69,19 @@ describe("spending ledger", () => {
     await expectAppError(s.setEssentials({ boba: true }), 400);
   });
 
+  it("keeps a private monthly budget, encrypted, and clears it", async () => {
+    expect((await s.setup()).monthlyBudgetCents).toBeNull();
+    expect(await s.setMonthlyBudget({ amountCents: 120_000 })).toBe(120_000);
+    expect((await s.setup()).monthlyBudgetCents).toBe(120_000);
+    // Stored encrypted: the plaintext amount appears in no key and no value.
+    expect(raw.data.has("monthbudget")).toBe(true);
+    expect(raw.data.get("monthbudget")).not.toBe(120_000);
+    expect(JSON.stringify([...raw.data.entries()])).not.toContain("120000");
+    await expectAppError(s.setMonthlyBudget({ amountCents: 0 }), 400);
+    expect(await s.setMonthlyBudget({ amountCents: null })).toBeNull();
+    expect((await s.setup()).monthlyBudgetCents).toBeNull();
+  });
+
   it("takes one check-in per day, under the same date rules and lock", async () => {
     await s.checkIn("2026-12-14", now);
     await s.checkIn("2026-12-14", now + 1000);
