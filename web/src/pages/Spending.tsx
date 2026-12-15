@@ -394,7 +394,7 @@ function subcategoryBody(value: string): { subcategoryId?: string; groupSubcateg
 }
 
 /** Subcategories of the user's active budget challenges, for the logging form. */
-async function loadGroupSubcategories(): Promise<GroupSubcategoryChoice[]> {
+export async function loadGroupSubcategories(): Promise<GroupSubcategoryChoice[]> {
   const groups = (await api<GroupSummary[]>("/groups")).filter((g) => g.type === "budget" && g.status !== "archived");
   const details = await Promise.all(groups.map((g) => api<GroupDetail>(`/groups/${g.id}`)));
   return details.flatMap((d) => (d.budgetView?.subcategories ?? []).map((sub) => ({ groupId: d.id, groupName: d.name, sub })));
@@ -427,7 +427,7 @@ export function IncomeForm({ onSaved }: { onSaved: (e: PrivateEntry) => void }) 
   return (
     <section className="card">
       <h2>Log job / other income</h2>
-      <p className="muted small">Private: never shared with a challenge, your profile or app stats. Log hustle earnings on the dashboard.</p>
+      <p className="muted small">Private: never shared with a challenge, your profile or app stats. Log hustle earnings under Earnings.</p>
       <form onSubmit={submit} className="stack">
         <span className="amount">
           <span aria-hidden="true">$</span>

@@ -21,6 +21,7 @@ import type { OnboardingView } from "../../../shared/types";
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { Mark } from "../components/Logo";
+import { useLogSheet } from "../components/LogSheet";
 import { applyAppearance } from "../lib/appearance";
 import { PRIVACY_LABELS } from "../lib/privacyLabels";
 
@@ -43,6 +44,7 @@ const categoryLabel = (id: string) => DEFAULT_CATEGORIES.find((c) => c.id === id
 export function Onboarding() {
   const { me, refresh } = useAuth();
   const navigate = useNavigate();
+  const logSheet = useLogSheet();
   const [view, setView] = useState<OnboardingView | null>(null);
   const [step, setStep] = useState<OnboardingStep | "done">("motivation");
   const [error, setError] = useState("");
@@ -121,7 +123,15 @@ export function Onboarding() {
             You can change any of this in Settings.
           </p>
           <div className="row rise" style={vars({ "--d": "1400ms" })}>
-            <button type="button" onClick={() => navigate("/dashboard")}>Log your first earnings</button>
+            <button
+              type="button"
+              onClick={() => {
+                navigate("/dashboard");
+                logSheet.open("earnings");
+              }}
+            >
+              Log your first earnings
+            </button>
             <Link className="button secondary" to="/groups/new">Start a challenge</Link>
           </div>
         </section>

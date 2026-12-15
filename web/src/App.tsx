@@ -19,6 +19,7 @@ import { Spending } from "./pages/Spending";
 import { Admin } from "./pages/Admin";
 import { Onboarding } from "./pages/Onboarding";
 import { Wordmark } from "./components/Logo";
+import { LogSheetProvider, useLogSheet } from "./components/LogSheet";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
@@ -36,7 +37,16 @@ function DashboardOrWelcome() {
 }
 
 export function App() {
+  return (
+    <LogSheetProvider>
+      <Shell />
+    </LogSheetProvider>
+  );
+}
+
+function Shell() {
   const { me, loading, logout } = useAuth();
+  const logSheet = useLogSheet();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   // The public homepage runs edge to edge under a frosted, sticky top bar.
@@ -50,6 +60,7 @@ export function App() {
         <nav>
           {me ? (
             <>
+              <button type="button" className="small" onClick={() => logSheet.open()}>＋ Log</button>
               <NavLink to="/dashboard">Dashboard</NavLink>
               <NavLink to="/spending">Spending</NavLink>
               <NavLink to="/friends">Friends</NavLink>

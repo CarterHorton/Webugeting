@@ -722,3 +722,48 @@ main.wide { max-width: none; padding: 0; }
 @keyframes wb-budget-strain { 0% { background: var(--bar); } 60% { background: var(--danger-fill); transform: translateX(0); } 75% { transform: translateX(-2px); } 90% { transform: translateX(2px); } 100% { transform: none; } }
 @keyframes wb-budget-break { from { transform: rotate(0) scaleX(0); opacity: 0; } to { transform: rotate(-6deg) translateY(1px) scaleX(1); opacity: 1; } }
 .budget-board td.budget-board-bar { width: 40%; }
+
+/* ----- ＋ Log sheet (components/LogSheet.tsx): bottom sheet on phones, centered panel on wide screens ----- */
+.sheet-scrim { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.5); }
+.log-sheet {
+  position: fixed; z-index: 41; left: 50%; top: 8vh; transform: translateX(-50%); width: min(560px, calc(100vw - 2rem));
+  max-height: 84vh; overflow-y: auto; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 0.75rem var(--pad) var(--pad); display: flex; flex-direction: column; gap: 0.9rem; outline: none;
+}
+.log-sheet h2 { margin: 0; font-size: 1.25rem; }
+.log-sheet > .card, .log-sheet .logged > .card:not(.rank-check) { border: 0; padding: 0; margin: 0; background: none; }
+/* The tabs already say which form this is. */
+.log-sheet > .card > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.log-sheet .amount { max-width: none; }
+.log-sheet .amount input { font-size: 1.6rem; }
+.sheet-handle { display: none; width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); align-self: center; }
+.sheet-back { align-self: flex-start; text-decoration: none !important; }
+.log-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+button.log-kind {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; text-align: left; padding: 0.9rem; min-height: 0;
+  background: var(--surface-0); color: var(--text-primary) !important; border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+button.log-kind:hover { border-color: var(--primary); filter: none; }
+.log-kind svg { width: 26px; height: 26px; margin-bottom: 0.35rem; fill: none; stroke: var(--glow); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.log-kind-label { font-weight: 600; }
+.log-kind-hint { font-size: 0.82rem; font-weight: 400; color: var(--text-secondary); }
+@media (max-width: 700px) {
+  .log-sheet { left: 0; right: 0; top: auto; bottom: 0; transform: none; width: auto; max-height: 92vh; border-radius: var(--radius) var(--radius) 0 0; border-bottom: 0; }
+  .sheet-handle { display: block; }
+}
+
+.logged-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.35rem; padding: 0.5rem 0; }
+.logged-head p { margin: 0; }
+.logged-tick { width: 52px; height: 52px; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--glow); color: var(--surface-0); font-size: 1.6rem; font-weight: 700; }
+.logged-amount { font-size: 1.5rem; font-weight: 700; }
+.rank-check { margin: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.rank-check h3, .rank-check p { margin: 0; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-faint); }
+
+/* A few rows of a live board (Home's pinned challenge, the rank check). */
+.standings { list-style: none; margin: 0.25rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.standings li { display: grid; grid-template-columns: 1.5rem 1fr auto; gap: 0.75rem; align-items: center; padding: 0.45rem 0.6rem; border-radius: var(--radius-sm); }
+.standings li.me { background: var(--tint); color: var(--tint-text); outline: 1px solid var(--primary); font-weight: 600; }
+.standing-rank { color: var(--text-faint); }
+.standings li.me .standing-rank { color: inherit; }
+.standing-score { font-variant-numeric: tabular-nums; }
