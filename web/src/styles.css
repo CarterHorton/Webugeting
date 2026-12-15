@@ -122,7 +122,8 @@
 .mono, .num, .stat-value, .bar-value, kbd, code { font-family: var(--font-mono); }
 
 * { box-sizing: border-box; }
-body { margin: 0; }
+/* A long unbroken word (a URL in a note, a name typed as one word) wraps instead of pushing out of its card. */
+body { margin: 0; overflow-wrap: anywhere; }
 main { max-width: 1120px; margin: 0 auto; padding: var(--pad) 1rem 4rem; }
 h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 0.5rem; }
 h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 0.75rem; }
