@@ -59,10 +59,7 @@ export function App() {
               {me.role !== "user" && <NavLink to="/admin">Admin</NavLink>}
               <button
                 className="link"
-                onClick={async () => {
-                  await logout();
-                  navigate("/");
-                }}
+                onClick={() => void logout(() => navigate("/"))}
               >
                 Sign out
               </button>
