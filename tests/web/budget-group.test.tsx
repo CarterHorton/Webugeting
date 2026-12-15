@@ -86,10 +86,9 @@ describe("a budget challenge's group page", () => {
   it("states the rules instead of hustle scoring", async () => {
     fakeServer();
     renderAt("/groups/g3");
-    const heading = await screen.findByRole("heading", { level: 1, name: /No-Takeout Fortnight/ });
-    const header = heading.parentElement?.textContent ?? "";
-    expect(header).toContain("Everyone gets $70/week for non-essentials; ranked by % left.");
-    expect(header).not.toContain("ranked by money earned");
+    const rules = await screen.findByRole("region", { name: "Rules" });
+    expect(rules.textContent).toContain("Everyone gets $70/week for non-essentials; ranked by % left.");
+    expect(rules.textContent).not.toContain("anked by money earned");
   });
 
   it("shows this week so far and the whole challenge, computed from the members' days", async () => {
@@ -106,13 +105,35 @@ describe("a budget challenge's group page", () => {
     expect(screen.queryByText(/Earned/)).toBeNull();
   });
 
+  it("draws the live board as bars of % of budget used, with the cap and your standing above it", async () => {
+    fakeServer();
+    renderAt("/groups/g3");
+    const board = await screen.findByRole("region", { name: "Leaderboard" });
+    const bars = within(board).getAllByRole("listitem").filter((li) => li.closest(".vbars-cols"));
+    expect(bars.map((b) => b.querySelector(".sr-only")?.textContent)).toEqual([
+      "#1 You: 17% used",
+      "#2 @bob: 133% used, over budget",
+    ]);
+    expect(bars[1]?.className).toContain("over");
+    expect(within(board).getByText("100% of budget")).toBeTruthy();
+    expect(within(board).getByText("Lower is better")).toBeTruthy();
+
+    const tiles = screen.getByRole("list", { name: "Your standing" });
+    expect(within(tiles).getAllByRole("listitem").map((t) => t.textContent)).toEqual([
+      "13dleft",
+      "#1your rank of 2",
+      "116.7 pointslead over #2",
+      "$25.00left this week",
+    ]);
+  });
+
   it("shows shared entries and the group's counting totals per category", async () => {
     fakeServer();
     renderAt("/groups/g3?tab=activity");
     const feed = await screen.findByRole("list", { name: "Shared spending" });
     expect(feed.textContent).toContain("@bob spent $20.00 on Boba (Coffee & snacks)");
     expect(feed.textContent).toContain("boba for the team");
-    const totals = screen.getByRole("figure");
+    const totals = screen.getByText("Only the categories this challenge counts.").closest("figure") as HTMLElement;
     expect(totals.textContent).toContain("Boba");
     expect(totals.textContent).toContain("Coffee & snacks");
     expect(totals.textContent).toContain("$20.00");
@@ -125,10 +146,10 @@ describe("a budget challenge's group page", () => {
     };
     fakeServer(undefined, group, unsplit);
     renderAt("/groups/g3?tab=activity");
-    const totals = await screen.findByRole("figure");
+    const totals = (await screen.findByText("Only the categories this challenge counts.")).closest("figure") as HTMLElement;
     expect(totals.textContent).toContain("Not split by category");
     expect(totals.textContent).toContain("$9.00");
-    fireEvent.click(screen.getByRole("link", { name: "Leaderboard" }));
+    // The live board sits above the sections on every tab.
     const board = await screen.findByRole("table", { name: "This week so far" });
     const bob = within(board).getAllByRole("row").find((r) => r.textContent?.includes("@bob")) as HTMLElement;
     expect(cells(bob)[2]).toBe("$29.00 / $30.00"); // Dec 6-7 before he joined count in full ($10 each), plus $9.00
@@ -137,7 +158,8 @@ describe("a budget challenge's group page", () => {
   it("shows each member's budget on the members tab", async () => {
     fakeServer();
     renderAt("/groups/g3?tab=members");
-    const bob = (await screen.findByRole("link", { name: "@bob" })).closest("li") as HTMLElement;
+    const members = await screen.findByRole("heading", { name: "Members" });
+    const bob = within(members.closest("section") as HTMLElement).getByRole("link", { name: "@bob" }).closest("li") as HTMLElement;
     expect(bob.textContent).toContain("$70/week");
   });
 

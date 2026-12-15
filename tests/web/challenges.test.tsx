@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE } from "../../shared/appearance";
 import { DEFAULT_PRIVACY } from "../../shared/privacy";
 import type { GroupDetail, Me } from "../../shared/types";
@@ -248,5 +248,56 @@ describe("a budget challenge's members tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add subcategory" }));
     expect(await screen.findByText(/Boba/, { selector: "li" })).toBeTruthy();
     expect(posted).toEqual([{ label: "Boba", parentId: "coffee" }]);
+  });
+});
+
+describe("a hustle challenge's page", () => {
+  const names = ["alice", "bob", "cara", "dan", "eve", "fay"];
+  const six: GroupDetail = {
+    ...winter, memberCount: 6,
+    members: names.map((username, i) => ({ userId: `u${i + 1}`, username, role: i === 0 ? "owner" : "member", joinedAt: 0 })),
+  };
+  const entry = (id: string, userId: string, username: string, amountCents: number) => ({ id, userId, username, amountCents, categoryId: "freelance", date: "2026-12-08", createdAt: 1 });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 8, 12));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (url === "/api/me") return reply(me);
+        if (url === "/api/groups/g1") return reply(six);
+        if (url === "/api/groups/g1/entries") return reply([entry("e1", "u2", "bob", 5_000), entry("e2", "u1", "alice", 3_000), entry("e3", "u3", "cara", 1_000)]);
+        if (url.endsWith("/leaderboard")) return reply({ weeks: [], final: null });
+        if (url === "/api/me/social") return reply({ friends: [], incoming: [], outgoing: [], blocked: [], groupInvites: [] });
+        if (url === "/api/me/onboarding") return reply({ error: "Not found" }, 404);
+        return reply([]);
+      }),
+    );
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("shows your standing, this week's earnings as bars, and the people around you", async () => {
+    renderAt("/groups/g1");
+    const tiles = await screen.findByRole("list", { name: "Your standing" });
+    expect(within(tiles).getAllByRole("listitem").map((t) => t.textContent)).toEqual(["22dleft", "#2your rank of 6", "$20.00lead over #3"]);
+
+    const board = screen.getByRole("region", { name: "Leaderboard" });
+    expect(within(board).getByText("Higher is better")).toBeTruthy();
+    const bars = within(board).getAllByRole("listitem").filter((li) => li.closest(".vbars-cols"));
+    expect(bars.map((b) => b.querySelector(".sr-only")?.textContent)).toEqual([
+      "#1 @bob: $50.00", "#2 You: $30.00", "#3 @cara: $10.00", "#4 @dan: $0.00", "#4 @eve: $0.00", "#4 @fay: $0.00",
+    ]);
+    expect((bars[0]?.querySelector(".vbar") as HTMLElement).style.height).toBe("calc(85%)");
+    expect((bars[1]?.querySelector(".vbar") as HTMLElement).style.height).toBe("calc(51%)");
+
+    const around = () => within(board).getAllByRole("listitem").filter((li) => li.closest(".standings")).map((li) => li.textContent);
+    expect(around()).toEqual(["1@bob$50.00", "2You$30.00", "3@cara$10.00"]);
+    fireEvent.click(within(board).getByRole("button", { name: "All 6 →" }));
+    expect(around()).toHaveLength(6);
+
+    expect(screen.getByRole("region", { name: "Activity" }).textContent).toContain("@bob earned $50.00");
+    expect(screen.getByRole("region", { name: "Rules" }).textContent).toContain("Ranked by money earned.");
   });
 });
