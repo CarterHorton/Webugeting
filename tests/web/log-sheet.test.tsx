@@ -147,3 +147,22 @@ describe("the Log sheet", () => {
     expect(within(sheet).getByRole("button", { name: /^Earnings/ })).toBeTruthy();
   });
 });
+
+describe("Home's pinned challenge", () => {
+  it("shows your place in the live challenge, one tap from the full board, and updates after a log", async () => {
+    fakeServer();
+    renderAt("/dashboard");
+    const card = await screen.findByRole("region", { name: "No-Takeout Fortnight" });
+    expect(await within(card).findByText("#1 of 2")).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "Full leaderboard →" }).getAttribute("href")).toBe("/groups/g3");
+
+    fireEvent.keyDown(window, { key: "n" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Spending/ }));
+    const sheet = screen.getByRole("dialog", { name: "Log" });
+    fireEvent.change(await within(sheet).findByLabelText("Amount"), { target: { value: "60" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Dining & takeout" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Log spending" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    expect(await within(card).findByText("#2 of 2")).toBeTruthy();
+  });
+});

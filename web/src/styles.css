@@ -847,3 +847,11 @@ button.nav-log svg { stroke-width: 2.4; }
 .challenge-name { font-weight: 600; }
 .challenge-row .muted { grid-column: 1; }
 .challenge-rank { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-family: var(--font-mono); font-weight: 600; text-align: right; }
+
+/* Home's pinned live challenge (components/PinnedChallenge.tsx) */
+.pinned { border-color: var(--primary); max-width: 560px; }
+.pinned h2 { margin: 0; }
+.pinned p { margin: 0.35rem 0 0.25rem; }
+.pinned-rank { color: var(--text-primary); }
+.pinned-links { margin-top: 0.6rem; font-weight: 600; }
+.pinned-links a { text-decoration: none; }

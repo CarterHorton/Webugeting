@@ -12,12 +12,15 @@ import { GlobalTopHustles } from "../components/GlobalTopHustles";
 import { InvitesCard } from "../components/InvitesCard";
 import { SectionPanel, type PanelSection } from "../components/SectionPanel";
 import { PersonalizeCard, WeeklyGoal } from "../components/OnboardingCards";
+import { PinnedChallenge } from "../components/PinnedChallenge";
+import { useLogSheet } from "../components/LogSheet";
 import { useSocial } from "../lib/social";
 import { categoryBreakdown, localToday } from "../lib/stats";
 
 export function Dashboard() {
   const { me } = useAuth();
-  const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [groups, setGroups] = useState<GroupSummary[] | null>(null);
+  const { version } = useLogSheet();
   const [details, setDetails] = useState<GroupDetail[]>([]);
   const [entries, setEntries] = useState<PrivateEntry[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -38,9 +41,12 @@ export function Dashboard() {
 
   useEffect(() => {
     void load();
+  }, [load, version]);
+
+  useEffect(() => {
     // Only for the goal ring and the personalize card; the dashboard works without it.
     api<OnboardingView>("/me/onboarding").then(setOnboarding, () => {});
-  }, [load]);
+  }, []);
 
   const today = localToday();
   const thisWeek = weekIdForDate(today);
@@ -76,7 +82,7 @@ export function Dashboard() {
               <span className="stat-label">All time</span>
             </div>
             <div className="stat">
-              <span className="stat-value">{groups.filter((g) => g.status !== "archived").length}</span>
+              <span className="stat-value">{(groups ?? []).filter((g) => g.status !== "archived").length}</span>
               <span className="stat-label">Active challenges</span>
             </div>
           </div>
@@ -145,6 +151,7 @@ export function Dashboard() {
       <h1>Hey @{me?.username}</h1>
       {loadError && <p className="error">{loadError}</p>}
       <InvitesCard social={social} onChange={reloadSocial} />
+      {me && <PinnedChallenge myId={me.userId} groups={groups} />}
       <SectionPanel label="Dashboard sections" sections={sections} />
     </>
   );
