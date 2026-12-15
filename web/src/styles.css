@@ -789,7 +789,6 @@ button.log-kind:hover { border-color: var(--primary); filter: none; }
 .nav-log-item { order: -1; margin-bottom: 0.75rem; }
 button.nav-log { width: 100%; display: flex; align-items: center; gap: 0.6rem; justify-content: flex-start; padding: 0.55rem 0.7rem; }
 button.nav-log svg { stroke-width: 2.4; }
-.nav-log-label::after { content: " spending, earnings…"; font-weight: 400; opacity: 0.8; }
 .nav-log-key { margin-left: auto; font-size: 0.72rem; padding: 0.05rem 0.35rem; border: 1px solid currentColor; border-radius: 3px; opacity: 0.7; }
 .tab-badge {
   min-width: 1.2rem; height: 1.2rem; padding: 0 0.3rem; border-radius: 999px; display: inline-grid; place-items: center;
