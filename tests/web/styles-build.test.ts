@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { transform } from "lightningcss";
 import { describe, expect, it } from "vitest";
 
@@ -43,4 +43,32 @@ describe("styles.css after production minification", () => {
     expect(rulesFor("body").some((d) => d.includes("overflow-wrap:anywhere"))).toBe(true);
   });
 
+  it("never makes a grid column wider than a phone screen", () => {
+    expect(rulesFor(".grid").some((d) => d.includes("minmax(min(320px,100%),1fr)"))).toBe(true);
+  });
+
+  it("scrolls wide tables inside their card", () => {
+    expect(rulesFor(".table-scroll").some((d) => d.includes("overflow-x:auto"))).toBe(true);
+  });
+
+  it("lets the chat box shrink so Send stays on screen", () => {
+    expect(rulesFor(".chat-form input").some((d) => d.includes("min-width:0"))).toBe(true);
+  });
+
+});
+
+describe("tables in web/src", () => {
+  it("are each wrapped in a .table-scroll box", () => {
+    const dir = new URL("../../web/src/", import.meta.url);
+    const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".tsx"));
+    const unwrapped: string[] = [];
+    for (const f of files) {
+      const lines = readFileSync(new URL(f, dir), "utf8").split("\n");
+      lines.forEach((line, i) => {
+        if (/<table[\s>]/.test(line) && !lines[i - 1]?.includes('className="table-scroll"')) unwrapped.push(`${f}:${i + 1}`);
+      });
+    }
+    expect(files.length).toBeGreaterThan(0);
+    expect(unwrapped).toEqual([]);
+  });
 });

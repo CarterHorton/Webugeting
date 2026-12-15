@@ -124,36 +124,38 @@ export function BudgetBoard({
   reduceMotion?: boolean;
 }) {
   return (
-    <table className="ranks budget-board">
-      <caption>{caption}</caption>
-      <thead>
-        <tr>
-          <th scope="col">Rank</th>
-          <th scope="col">Member</th>
-          <th scope="col">% left</th>
-          <th scope="col" className="num">Spent / budget</th>
-          <th scope="col" className="num">Days logged</th>
-          <th scope="col" className="num">No-spend days</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.userId} className={r.userId === highlightUserId ? "me" : ""}>
-            <td>{r.rank === 1 && r.pctLeft > 0 ? "🏆 1" : r.rank}</td>
-            <th scope="row">
-              <Link to={`/u/${r.username}`}>@{r.username}</Link>
-            </th>
-            <td className="budget-board-bar">
-              <BudgetBar pctLeft={r.pctLeft} rowKey={`${rowKeyPrefix}:${r.userId}`} seen={seen} reduceMotion={reduceMotion} />
-            </td>
-            <td className="num">
-              {formatCents(r.spentCents)} / {formatCents(r.budgetCents)}
-            </td>
-            <td className="num">{r.daysLogged}</td>
-            <td className="num">{r.noSpendDays}</td>
+    <div className="table-scroll">
+      <table className="ranks budget-board">
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Rank</th>
+            <th scope="col">Member</th>
+            <th scope="col">% left</th>
+            <th scope="col" className="num">Spent / budget</th>
+            <th scope="col" className="num">Days logged</th>
+            <th scope="col" className="num">No-spend days</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.userId} className={r.userId === highlightUserId ? "me" : ""}>
+              <td>{r.rank === 1 && r.pctLeft > 0 ? "🏆 1" : r.rank}</td>
+              <th scope="row">
+                <Link to={`/u/${r.username}`}>@{r.username}</Link>
+              </th>
+              <td className="budget-board-bar">
+                <BudgetBar pctLeft={r.pctLeft} rowKey={`${rowKeyPrefix}:${r.userId}`} seen={seen} reduceMotion={reduceMotion} />
+              </td>
+              <td className="num">
+                {formatCents(r.spentCents)} / {formatCents(r.budgetCents)}
+              </td>
+              <td className="num">{r.daysLogged}</td>
+              <td className="num">{r.noSpendDays}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

@@ -166,47 +166,49 @@ export function Spending() {
           {thisMonth.length === 0 && hustleCosts.length === 0 ? (
             <p className="muted">No spending logged this month.</p>
           ) : (
-            <table className="entries">
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Category</th>
-                  <th scope="col">Note</th>
-                  <th scope="col" className="num">Amount</th>
-                  <th scope="col"><span className="sr-only">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {thisMonth.map((e) => (
-                  <tr key={e.id}>
-                    <td>{e.date}</td>
-                    <td>
-                      {spendingCategoryLabel(e.categoryId)}
-                      {subLabel(e) && <span className="muted small"> · {subLabel(e)}</span>}
-                      {e.recurringRuleId && <span className="muted small"> (repeating)</span>}
-                    </td>
-                    <td>{e.note}</td>
-                    <td className="num">{formatCents(e.amountCents)}</td>
-                    <td>
-                      {!isWithinPersonalHistory(e.date, Date.now()) ? (
-                        <span className="muted small" title={`Older than ${PERSONAL_HISTORY_DAYS} days`}>locked</span>
-                      ) : (
-                        <button className="link danger" onClick={() => remove(e)}>Delete</button>
-                      )}
-                    </td>
+            <div className="table-scroll">
+              <table className="entries">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Note</th>
+                    <th scope="col" className="num">Amount</th>
+                    <th scope="col"><span className="sr-only">Actions</span></th>
                   </tr>
-                ))}
-                {hustleCosts.map((e) => (
-                  <tr key={`hustle-${e.id}`}>
-                    <td>{e.date}</td>
-                    <td>Hustle</td>
-                    <td className="muted small">From your earnings log</td>
-                    <td className="num">{formatCents(e.expenseCents ?? 0)}</td>
-                    <td />
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {thisMonth.map((e) => (
+                    <tr key={e.id}>
+                      <td>{e.date}</td>
+                      <td>
+                        {spendingCategoryLabel(e.categoryId)}
+                        {subLabel(e) && <span className="muted small"> · {subLabel(e)}</span>}
+                        {e.recurringRuleId && <span className="muted small"> (repeating)</span>}
+                      </td>
+                      <td>{e.note}</td>
+                      <td className="num">{formatCents(e.amountCents)}</td>
+                      <td>
+                        {!isWithinPersonalHistory(e.date, Date.now()) ? (
+                          <span className="muted small" title={`Older than ${PERSONAL_HISTORY_DAYS} days`}>locked</span>
+                        ) : (
+                          <button className="link danger" onClick={() => remove(e)}>Delete</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {hustleCosts.map((e) => (
+                    <tr key={`hustle-${e.id}`}>
+                      <td>{e.date}</td>
+                      <td>Hustle</td>
+                      <td className="muted small">From your earnings log</td>
+                      <td className="num">{formatCents(e.expenseCents ?? 0)}</td>
+                      <td />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       ),

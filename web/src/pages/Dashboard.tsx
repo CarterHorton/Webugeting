@@ -111,36 +111,38 @@ export function Dashboard() {
           {entries.length === 0 ? (
             <p className="muted">Nothing logged yet.</p>
           ) : (
-            <table className="entries">
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Category</th>
-                  <th scope="col">Note</th>
-                  <th scope="col" className="num">Earned</th>
-                  {anyExpenses && <th scope="col" className="num">Spent</th>}
-                  <th scope="col"><span className="sr-only">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.map((e) => (
-                  <tr key={e.id}>
-                    <td>{e.date}</td>
-                    <td>{categoryLabel(e.categoryId, allCustom)}</td>
-                    <td>{e.note}{e.note && !e.shareNote && <span className="muted small"> (private)</span>}</td>
-                    <td className="num">{formatCents(e.amountCents)}</td>
-                    {anyExpenses && <td className="num">{e.expenseCents ? formatCents(e.expenseCents) : "—"}</td>}
-                    <td>
-                      {isEntryDateLocked(e.date, Date.now()) ? (
-                        <span className="muted small" title="This week's leaderboard is published">locked</span>
-                      ) : (
-                        <button className="link danger" onClick={() => remove(e.id)}>Delete</button>
-                      )}
-                    </td>
+            <div className="table-scroll">
+              <table className="entries">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Note</th>
+                    <th scope="col" className="num">Earned</th>
+                    {anyExpenses && <th scope="col" className="num">Spent</th>}
+                    <th scope="col"><span className="sr-only">Actions</span></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {entries.map((e) => (
+                    <tr key={e.id}>
+                      <td>{e.date}</td>
+                      <td>{categoryLabel(e.categoryId, allCustom)}</td>
+                      <td>{e.note}{e.note && !e.shareNote && <span className="muted small"> (private)</span>}</td>
+                      <td className="num">{formatCents(e.amountCents)}</td>
+                      {anyExpenses && <td className="num">{e.expenseCents ? formatCents(e.expenseCents) : "—"}</td>}
+                      <td>
+                        {isEntryDateLocked(e.date, Date.now()) ? (
+                          <span className="muted small" title="This week's leaderboard is published">locked</span>
+                        ) : (
+                          <button className="link danger" onClick={() => remove(e.id)}>Delete</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       ),
