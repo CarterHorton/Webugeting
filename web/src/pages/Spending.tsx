@@ -210,7 +210,7 @@ export function Spending() {
 
   return (
     <>
-      <h1>Spending</h1>
+      <h1>Budget</h1>
       {loadError && <p className="error">{loadError}</p>}
       <SectionPanel label="Spending sections" sections={sections} />
     </>

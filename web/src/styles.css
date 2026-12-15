@@ -767,3 +767,83 @@ button.log-kind:hover { border-color: var(--primary); filter: none; }
 .standing-rank { color: var(--text-faint); }
 .standings li.me .standing-rank { color: inherit; }
 .standing-score { font-variant-numeric: tabular-nums; }
+
+/* ----- signed-in shell (components/AppNav.tsx): sidebar on wide screens, bottom tab bar on phones ----- */
+.app-shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.app-shell > main { width: 100%; }
+.app-nav {
+  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 1.25rem;
+  padding: 1.25rem 0.85rem; background: var(--surface-1); border-right: 1px solid var(--border);
+}
+.app-nav-brand { padding: 0 0.4rem; }
+.app-nav nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.app-nav .tab {
+  position: relative; display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 0.6rem; border-radius: var(--radius-sm);
+  color: var(--text-secondary); text-decoration: none; font-weight: 500;
+}
+.app-nav .tab:hover { color: var(--text-primary); background: var(--surface-2); }
+.app-nav .tab.active { color: var(--text-primary); background: var(--surface-2); font-weight: 600; }
+.app-nav .tab.active svg { stroke: var(--glow); }
+.app-nav svg { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* Desktop: Log is the first, full-width action above the tabs. */
+.nav-log-item { order: -1; margin-bottom: 0.75rem; }
+button.nav-log { width: 100%; display: flex; align-items: center; gap: 0.6rem; justify-content: flex-start; padding: 0.55rem 0.7rem; }
+button.nav-log svg { stroke-width: 2.4; }
+.nav-log-label::after { content: " spending, earnings…"; font-weight: 400; opacity: 0.8; }
+.nav-log-key { margin-left: auto; font-size: 0.72rem; padding: 0.05rem 0.35rem; border: 1px solid currentColor; border-radius: 3px; opacity: 0.7; }
+.tab-badge {
+  min-width: 1.2rem; height: 1.2rem; padding: 0 0.3rem; border-radius: 999px; display: inline-grid; place-items: center;
+  background: var(--glow); color: var(--surface-0); font-size: 0.72rem; font-weight: 700; margin-left: auto;
+}
+.app-nav-foot { margin-top: auto; display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem; color: var(--text-secondary); text-decoration: none; font-size: 0.92rem; border-radius: var(--radius-sm); }
+.app-nav-foot:hover { color: var(--text-primary); background: var(--surface-2); }
+.avatar {
+  width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border-radius: var(--radius-sm);
+  background: var(--tint); color: var(--tint-text); font-size: 0.75rem; font-weight: 700;
+}
+.avatar.large { width: 56px; height: 56px; font-size: 1.1rem; }
+
+@media (max-width: 700px) {
+  .app-shell { display: block; }
+  .app-shell > main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  .app-nav {
+    position: fixed; z-index: 30; top: auto; left: 0; right: 0; bottom: 0; height: auto; padding: 0 0 env(safe-area-inset-bottom);
+    border-right: 0; border-top: 1px solid var(--border); gap: 0;
+  }
+  .app-nav-brand, .app-nav-foot, .nav-log-key { display: none; }
+  .app-nav nav ul { flex-direction: row; justify-content: space-around; align-items: flex-start; height: 68px; }
+  .app-nav nav li { flex: 1; display: flex; justify-content: center; }
+  .app-nav .tab { flex-direction: column; gap: 0.2rem; padding: 0.55rem 0 0; font-size: 0.7rem; background: none !important; width: 100%; }
+  .app-nav .tab.active { color: var(--glow); }
+  .app-nav .tab svg { width: 22px; height: 22px; }
+  .tab-badge { position: absolute; top: 0.25rem; left: calc(50% + 6px); margin: 0; }
+  /* Phones: Log is the raised button in the middle of the bar. */
+  .nav-log-item { order: 0; margin: 0; }
+  button.nav-log {
+    width: 56px; height: 56px; min-height: 0; margin-top: -18px; padding: 0; justify-content: center;
+    border-radius: var(--radius); box-shadow: 0 0 0 6px var(--surface-0);
+  }
+  button.nav-log svg { width: 26px; height: 26px; }
+  .nav-log-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
+
+/* Me tab */
+.me-head { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.me-head h1, .me-head p { margin: 0; }
+.me-list { list-style: none; padding: 0.35rem; display: flex; flex-direction: column; }
+.me-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem; border-radius: var(--radius-sm); color: var(--text-primary); text-decoration: none; }
+.me-item:hover { background: var(--surface-2); color: var(--text-primary); }
+.me-item + .me-item, .me-list li + li { border-top: 1px solid var(--border); }
+.me-item-text { flex: 1; display: flex; flex-direction: column; }
+.me-item-title { font-weight: 600; }
+.me-item-arrow { color: var(--text-faint); }
+.me-item .tab-badge { margin-left: 0; }
+
+/* Challenges tab */
+.challenge-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.challenge-list li + li { border-top: 1px solid var(--border); }
+.challenge-row { display: grid; grid-template-columns: 1fr auto; gap: 0.15rem 1rem; padding: 0.7rem 0.25rem; text-decoration: none; color: var(--text-primary); }
+.challenge-row:hover { color: var(--text-primary); background: var(--surface-2); }
+.challenge-name { font-weight: 600; }
+.challenge-row .muted { grid-column: 1; }
+.challenge-rank { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-family: var(--font-mono); font-weight: 600; text-align: right; }

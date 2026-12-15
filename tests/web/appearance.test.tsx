@@ -49,7 +49,9 @@ describe("appearance", () => {
     render(<MemoryRouter><AuthProvider><App /></AuthProvider></MemoryRouter>);
     const root = document.documentElement;
     await waitFor(() => expect(root.dataset.accent).toBe("purple"));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    // Sign out lives under the Me tab.
+    fireEvent.click(await screen.findByRole("link", { name: "Me" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(root.dataset.accent).toBe(DEFAULT_APPEARANCE.accent));
     expect([root.dataset.theme, root.dataset.density, root.dataset.motion]).toEqual([DEFAULT_APPEARANCE.theme, DEFAULT_APPEARANCE.density, undefined]);
     expect(localStorage.getItem("wb-appearance")).toBeNull();

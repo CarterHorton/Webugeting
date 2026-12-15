@@ -297,9 +297,17 @@ describe("Admin dashboard", () => {
     expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
   });
 
+  it("the Me tab links to Admin for staff only", async () => {
+    renderAt("/me", base);
+    expect(await screen.findByRole("link", { name: /^Admin/ })).toBeTruthy();
+    cleanup();
+    renderAt("/me", { ...base, role: "user" });
+    await screen.findByRole("link", { name: /^Settings/ });
+    expect(screen.queryByRole("link", { name: /^Admin/ })).toBeNull();
+  });
+
   it("moderators see only what they may do, and must give a reason to read messages", async () => {
     renderAt("/admin?tab=users&user=u2", base);
-    expect(await screen.findByRole("link", { name: "Admin" })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: /@frank/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Suspend…" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Delete account…" })).toBeNull();
@@ -405,6 +413,8 @@ describe("signing out", () => {
         </AuthProvider>
       </MemoryRouter>,
     );
+    // Sign out lives under the Me tab.
+    fireEvent.click(await screen.findByRole("link", { name: "Me" }));
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { level: 1, name: /entrepreneurial spirit/ })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();

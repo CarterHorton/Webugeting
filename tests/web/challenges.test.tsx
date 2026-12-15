@@ -186,17 +186,19 @@ describe("creating a challenge", () => {
 describe("challenge type labels", () => {
   it("offers only hustle challenges when logging earnings", async () => {
     fakeServer([noTakeout]);
-    renderAt("/dashboard?section=log");
+    renderAt("/dashboard");
+    fireEvent.keyDown(window, { key: "n" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Earnings/ }));
     const toward = (await screen.findByText("Count it toward")).closest("fieldset") as HTMLElement;
     expect(toward.textContent).toContain("Winter Hustle");
     expect(toward.textContent).not.toContain("No-Takeout Month");
   });
 
-  it("labels groups as Hustle challenges in the dashboard list", async () => {
+  it("labels groups as Hustle challenges in the Challenges tab", async () => {
     fakeServer();
-    renderAt("/dashboard?section=challenges");
-    const link = await screen.findByRole("link", { name: "Winter Hustle" });
-    expect(link.closest("li")?.textContent).toContain("Hustle challenge");
+    renderAt("/challenges");
+    const link = await screen.findByRole("link", { name: /^Winter Hustle/ });
+    expect(link.textContent).toContain("Hustle challenge");
   });
 
   it("labels the group page header", async () => {
