@@ -164,7 +164,8 @@ a:hover { color: var(--text-primary); }
 .grow { flex: 1; }
 .stack { display: flex; flex-direction: column; gap: 0.9rem; }
 label { display: flex; flex-direction: column; gap: 0.3rem; font-weight: 500; }
-label.check { flex-direction: row; align-items: center; gap: 0.5rem; font-weight: 400; }
+/* break-word, not anywhere: a checkbox's label is a flex item, and anywhere lets it shrink to one letter a line. */
+label.check { flex-direction: row; align-items: center; gap: 0.5rem; font-weight: 400; overflow-wrap: break-word; }
 fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem; display: flex; flex-direction: column; gap: 0.4rem; }
 legend { font-weight: 500; padding: 0 0.25rem; }
 
@@ -223,8 +224,15 @@ button.link.danger { color: var(--danger) !important; }
 
 table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
 /* Wide tables scroll inside their card on narrow screens instead of widening the page. */
-.table-scroll { overflow-x: auto; margin-bottom: 1rem; }
+/* position: relative keeps visually hidden headers (absolutely positioned) inside the scroll box, not out on the page. */
+.table-scroll { position: relative; overflow-x: auto; margin-bottom: 1rem; }
 .table-scroll > table { margin-bottom: 0; }
+/* Cells keep words whole (the table scrolls instead), or the auto layout shrinks a column to one letter.
+   Only free text, such as a note, wraps anywhere, from a readable width. */
+th, td { overflow-wrap: normal; }
+td.wrap { overflow-wrap: anywhere; min-width: 12rem; }
+/* Ranks ("🏆 1") and dates ("2026-12-15") stay on one line. */
+.ranks tbody td:first-child, .entries tbody td:first-child { white-space: nowrap; }
 caption { text-align: left; font-weight: 600; padding-bottom: 0.4rem; }
 th, td { padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--border); text-align: left; }
 th { font-family: var(--font-mono); font-size: 0.72rem; text-transform: uppercase; color: var(--text-faint); font-weight: 500; }
@@ -233,7 +241,7 @@ tr.me { background: var(--me-row); }
 
 /* Settings: who sees each profile item (one checkbox per audience). */
 .privacy-table thead th:not(:first-child), .privacy-table td { text-align: center; }
-.privacy-table tbody th { font-family: inherit; font-size: 0.9rem; text-transform: none; color: var(--text-primary); font-weight: 400; }
+.privacy-table tbody th { min-width: 7rem; font-family: inherit; font-size: 0.9rem; text-transform: none; color: var(--text-primary); font-weight: 400; }
 
 /* Category bar list: name | bar | value. One hue, values always printed as text. */
 .bars { margin: 0; container-type: inline-size; }
@@ -771,11 +779,11 @@ button.log-kind:hover { border-color: var(--primary); filter: none; }
 
 /* A few rows of a live board (Home's pinned challenge, the rank check). */
 .standings { list-style: none; margin: 0.25rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.standings li { display: grid; grid-template-columns: 1.5rem 1fr auto; gap: 0.75rem; align-items: center; padding: 0.45rem 0.6rem; border-radius: var(--radius-sm); }
+.standings li { display: grid; grid-template-columns: 1.5rem minmax(6rem, 1fr) minmax(0, auto); gap: 0.75rem; align-items: center; padding: 0.45rem 0.6rem; border-radius: var(--radius-sm); }
 .standings li.me { background: var(--tint); color: var(--tint-text); outline: 1px solid var(--primary); font-weight: 600; }
 .standing-rank { color: var(--text-faint); }
 .standings li.me .standing-rank { color: inherit; }
-.standing-score { font-variant-numeric: tabular-nums; }
+.standing-score { font-variant-numeric: tabular-nums; text-align: right; }
 
 /* ----- signed-in shell (components/AppNav.tsx): sidebar on wide screens, bottom tab bar on phones ----- */
 .app-shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
@@ -809,7 +817,7 @@ button.nav-log svg { stroke-width: 2.4; }
   .app-shell { grid-template-columns: 72px minmax(0, 1fr); }
   .app-nav { padding: 1rem 0.5rem; }
   .app-nav-brand, .nav-log-key, .app-nav-user { display: none; }
-  .app-nav .tab-label, .nav-log-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .app-nav .tab-label, .nav-log-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .app-nav .tab, button.nav-log, .app-nav-foot { justify-content: center; padding-left: 0; padding-right: 0; }
   .app-nav .tab-badge { position: absolute; top: 0.1rem; right: 0.1rem; margin: 0; }
 }

@@ -58,6 +58,24 @@ describe("styles.css after production minification", () => {
   it("turns the sidebar into an icon rail between phone and desktop widths", () => {
     expect(css).toMatch(/@media \(width>=701px\) and \(width<=1080px\)\{\.app-shell\{grid-template-columns:72px/);
   });
+
+  // overflow-wrap:anywhere also lets a table column or a checkbox label shrink to one letter a line
+  // ("@maya" read top to bottom), so those keep words whole and the table scrolls instead.
+  it("keeps words whole in table cells and checkbox labels", () => {
+    expect(rulesFor("th,td").some((d) => d.includes("overflow-wrap:normal"))).toBe(true);
+    expect(rulesFor("label.check").some((d) => d.includes("overflow-wrap:break-word"))).toBe(true);
+    expect(rulesFor("td.wrap").some((d) => d.includes("overflow-wrap:anywhere") && d.includes("min-width:12rem"))).toBe(true);
+  });
+
+  it("keeps ranks and dates on one line", () => {
+    expect(rulesFor(".ranks tbody td:first-child,.entries tbody td:first-child").some((d) => d.includes("white-space:nowrap"))).toBe(true);
+  });
+
+  // A visually hidden header is absolutely positioned: without this it sits out on the page, past the
+  // table's far edge, and the whole page scrolls sideways.
+  it("makes the table scroll box hold its absolutely positioned headers", () => {
+    expect(rulesFor(".table-scroll").some((d) => d.includes("position:relative"))).toBe(true);
+  });
 });
 
 describe("tables in web/src", () => {

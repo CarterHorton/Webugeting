@@ -128,7 +128,7 @@ export function Dashboard() {
                     <tr key={e.id}>
                       <td>{e.date}</td>
                       <td>{categoryLabel(e.categoryId, allCustom)}</td>
-                      <td>{e.note}{e.note && !e.shareNote && <span className="muted small"> (private)</span>}</td>
+                      <td className="wrap">{e.note}{e.note && !e.shareNote && <span className="muted small"> (private)</span>}</td>
                       <td className="num">{formatCents(e.amountCents)}</td>
                       {anyExpenses && <td className="num">{e.expenseCents ? formatCents(e.expenseCents) : "—"}</td>}
                       <td>

@@ -186,7 +186,7 @@ export function Spending() {
                         {subLabel(e) && <span className="muted small"> · {subLabel(e)}</span>}
                         {e.recurringRuleId && <span className="muted small"> (repeating)</span>}
                       </td>
-                      <td>{e.note}</td>
+                      <td className="wrap">{e.note}</td>
                       <td className="num">{formatCents(e.amountCents)}</td>
                       <td>
                         {!isWithinPersonalHistory(e.date, Date.now()) ? (
