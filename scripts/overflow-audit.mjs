@@ -1,6 +1,7 @@
 /* global document, getComputedStyle -- the page checks run inside the browser */
 // Layout audit: opens every page and panel of a local dev server at many screen widths and reports
-// anything that sticks out of its card (or panel, sheet, sidebar) or makes the page scroll sideways.
+// anything that sticks out of its card (or panel, sheet, sidebar), makes the page scroll sideways, or squeezes
+// text into a column a letter or two wide.
 // It first fills the demo accounts with worst-case content: every text field at its longest, as
 // one unbroken word, and the largest amounts the app accepts.
 //
@@ -31,7 +32,7 @@ for (let w = MIN - 10; w >= PROBE; w -= 10) PROBES.push(w);
 const word = (n, ch = "W") => ch.repeat(n);
 const LONG_USER = "w".repeat(20); // USERNAME_MAX
 
-/** Runs in the page: every element that escapes its container or the viewport, or whose text spills out of it. */
+/** Runs in the page: every element that escapes its container or the viewport, whose text spills out of it, or whose text is squeezed into a sliver. */
 function findOverflow() {
   const vw = document.documentElement.clientWidth;
   const found = [];
@@ -54,6 +55,29 @@ function findOverflow() {
     // A closed drawer sits off screen on purpose.
     const panel = el.closest(".section-panel");
     if (panel && !panel.classList.contains("open") && panel.getBoundingClientRect().right <= 2) continue;
+    // Visually hidden text (a 1px box) is for screen readers only.
+    const own = el.getBoundingClientRect();
+    if (own.width <= 1 && own.height <= 1) continue;
+    // Text squeezed into a sliver (a table column shrunk to one letter, so "@maya" reads top to bottom):
+    // its own text runs to 3+ lines, none of them wider than 3 characters.
+    const texts = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim());
+    if (texts.map((n) => n.textContent.trim()).join("").length >= 4) {
+      const lines = new Map();
+      for (const n of texts) {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        for (const line of range.getClientRects()) {
+          if (line.width === 0) continue;
+          const top = Math.round(line.top);
+          lines.set(top, Math.max(lines.get(top) ?? 0, line.width));
+        }
+      }
+      const widest = Math.max(0, ...lines.values());
+      if (lines.size >= 3 && widest < 3 * parseFloat(style.fontSize)) {
+        found.push(`squeezed to ${Math.round(widest)}px wide, ${lines.size} lines: ${name(el)}`);
+        continue;
+      }
+    }
     // Inside an element that scrolls or clips on purpose (a chat log, a progress bar), overflow is handled.
     let clipped = false;
     for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
@@ -283,7 +307,7 @@ await browser.close();
 const viewCount = Object.values(all).flat().length;
 console.log(`\nChecked ${viewCount} views at ${WIDTHS.length} widths from ${MIN}px to ${WIDTHS.at(-1)}px${PROBES.length ? `, and probed down to ${PROBE}px` : ""} (${checks} layouts).`);
 if (failures.length === 0) {
-  console.log(`PASS: nothing overflows its card or the screen at ${MIN}px and wider.`);
+  console.log(`PASS: nothing overflows its card or the screen, and no text is squeezed into a sliver, at ${MIN}px and wider.`);
 } else {
   console.log(`FAIL: ${failures.length} layouts overflow at ${MIN}px or wider:`);
   for (const f of failures) {
