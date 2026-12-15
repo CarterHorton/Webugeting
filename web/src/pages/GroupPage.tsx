@@ -268,7 +268,7 @@ function ActivityTab({ group, entries }: { group: GroupDetail; entries: GroupEnt
       <section className="card">
         <h2>Activity</h2>
         {entries.length === 0 ? (
-          <p className="muted">No entries yet. Log your first earnings from the Dashboard.</p>
+          <p className="muted">No entries yet. Log your first earnings with ＋ Log.</p>
         ) : (
           <ul className="feed">
             {entries.map((e) => (

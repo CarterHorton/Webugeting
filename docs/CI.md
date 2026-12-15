@@ -73,6 +73,12 @@ Then, in a second terminal (set SMOKE_ORIGIN to the APP_ORIGIN in worker/.dev.va
 $env:SMOKE_ORIGIN = "http://localhost:5173"; npm run test:e2e
 ```
 
+Layout audit (manual, after layout or CSS changes). With the Worker and `npx vite` running and the demo seeded (`npm run seed`) on a fresh state:
+```powershell
+node scripts/overflow-audit.mjs --probe 240
+```
+It adds worst-case content (longest names, notes and amounts, as unbroken words) to the demo accounts, opens every page, panel and Log sheet state at widths from 320px to 1920px, and fails if anything sticks out of its card, makes the page scroll sideways, or squeezes text into a column a letter or two wide. `--probe` also reports the widest size below 320px where something first breaks. It changes the demo data, so re-seed from a fresh state before running it again.
+
 ## Notes
 - npm may warn that the `workerd` postinstall script was not approved (`npm warn allow-scripts`). Local runs worked without it. If `wrangler dev` complains about a missing binary, run `npm approve-scripts workerd` and reinstall.
 - Node 22 is used in CI; `engines` allows ≥ 20.

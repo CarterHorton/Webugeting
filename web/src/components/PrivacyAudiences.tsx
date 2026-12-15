@@ -16,34 +16,36 @@ export function PrivacyAudiences(props: {
 }) {
   const { value, onChange } = props;
   return (
-    <table className="privacy-table">
-      <caption>{props.caption}</caption>
-      <thead>
-        <tr>
-          <th scope="col">Item</th>
-          {AUDIENCES.map((a) => (
-            <th key={a} scope="col">{AUDIENCE_LABELS[a]}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {props.items.map((item) => (
-          <tr key={item}>
-            <th scope="row">{PRIVACY_LABELS[item]}</th>
+    <div className="table-scroll">
+      <table className="privacy-table">
+        <caption>{props.caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Item</th>
             {AUDIENCES.map((a) => (
-              <td key={a}>
-                <input
-                  type="checkbox"
-                  aria-label={`${PRIVACY_LABELS[item]}: ${AUDIENCE_LABELS[a].toLowerCase()}`}
-                  checked={value[item][a]}
-                  disabled={a !== "public" && value[item].public}
-                  onChange={(e) => onChange({ ...value, [item]: withAudience(value[item], a, e.target.checked) })}
-                />
-              </td>
+              <th key={a} scope="col">{AUDIENCE_LABELS[a]}</th>
             ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {props.items.map((item) => (
+            <tr key={item}>
+              <th scope="row">{PRIVACY_LABELS[item]}</th>
+              {AUDIENCES.map((a) => (
+                <td key={a}>
+                  <input
+                    type="checkbox"
+                    aria-label={`${PRIVACY_LABELS[item]}: ${AUDIENCE_LABELS[a].toLowerCase()}`}
+                    checked={value[item][a]}
+                    disabled={a !== "public" && value[item].public}
+                    onChange={(e) => onChange({ ...value, [item]: withAudience(value[item], a, e.target.checked) })}
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

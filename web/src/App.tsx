@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./auth";
 import { ChooseUsername } from "./pages/ChooseUsername";
 import { CreateGroup } from "./pages/CreateGroup";
@@ -19,6 +19,10 @@ import { Spending } from "./pages/Spending";
 import { Admin } from "./pages/Admin";
 import { Onboarding } from "./pages/Onboarding";
 import { Wordmark } from "./components/Logo";
+import { LogSheetProvider } from "./components/LogSheet";
+import { AppNav } from "./components/AppNav";
+import { Challenges } from "./pages/Challenges";
+import { MePage } from "./pages/MePage";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
@@ -36,11 +40,28 @@ function DashboardOrWelcome() {
 }
 
 export function App() {
-  const { me, loading, logout } = useAuth();
-  const navigate = useNavigate();
+  return (
+    <LogSheetProvider>
+      <Shell />
+    </LogSheetProvider>
+  );
+}
+
+function Shell() {
+  const { me, loading } = useAuth();
   const { pathname } = useLocation();
   // The public homepage runs edge to edge under a frosted, sticky top bar.
   const landing = pathname === "/" && !me && !loading;
+  if (me) {
+    return (
+      <div className="app-shell">
+        <AppNav me={me} />
+        <main>
+          <AppRoutes />
+        </main>
+      </div>
+    );
+  }
   return (
     <>
       <header className={landing ? "topbar topbar-landing" : "topbar"}>
@@ -48,55 +69,43 @@ export function App() {
           <Wordmark />
         </Link>
         <nav>
-          {me ? (
-            <>
-              <NavLink to="/dashboard">Dashboard</NavLink>
-              <NavLink to="/spending">Spending</NavLink>
-              <NavLink to="/friends">Friends</NavLink>
-              <NavLink to="/messages">Messages</NavLink>
-              <NavLink to={`/u/${me.username}`}>@{me.username}</NavLink>
-              <NavLink to="/settings">Settings</NavLink>
-              {me.role !== "user" && <NavLink to="/admin">Admin</NavLink>}
-              <button
-                className="link"
-                onClick={() => void logout(() => navigate("/"))}
-              >
-                Sign out
-              </button>
-            </>
-          ) : (
-            <>
-              <NavLink to="/login" className="signin">Sign in</NavLink>
-              <NavLink to="/register" className="button">
-                Join free
-              </NavLink>
-            </>
-          )}
+          <NavLink to="/login" className="signin">Sign in</NavLink>
+          <NavLink to="/register" className="button">
+            Join free
+          </NavLink>
         </nav>
       </header>
       <main className={landing ? "wide" : undefined}>
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="/forgot-password" element={<ForgotPassword />} />
-          <Route path="/reset-password" element={<ResetPassword />} />
-          <Route path="/choose-username" element={<ChooseUsername />} />
-          <Route path="/join/:code" element={<Join />} />
-          <Route path="/u/:username" element={<Profile />} />
-          <Route path="/dashboard" element={<RequireAuth><DashboardOrWelcome /></RequireAuth>} />
-          <Route path="/welcome" element={<RequireAuth><Onboarding /></RequireAuth>} />
-          <Route path="/groups/new" element={<RequireAuth><CreateGroup /></RequireAuth>} />
-          <Route path="/groups/:id" element={<RequireAuth><GroupPage /></RequireAuth>} />
-          <Route path="/spending" element={<RequireAuth><Spending /></RequireAuth>} />
-          <Route path="/friends" element={<RequireAuth><Friends /></RequireAuth>} />
-          <Route path="/messages" element={<RequireAuth><Messages /></RequireAuth>} />
-          <Route path="/messages/:username" element={<RequireAuth><Messages /></RequireAuth>} />
-          <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
-          <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
-          <Route path="*" element={<p>Page not found. <Link to="/">Go home</Link></p>} />
-        </Routes>
+        <AppRoutes />
       </main>
     </>
+  );
+}
+
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/choose-username" element={<ChooseUsername />} />
+      <Route path="/join/:code" element={<Join />} />
+      <Route path="/u/:username" element={<Profile />} />
+      <Route path="/dashboard" element={<RequireAuth><DashboardOrWelcome /></RequireAuth>} />
+      <Route path="/welcome" element={<RequireAuth><Onboarding /></RequireAuth>} />
+      <Route path="/groups/new" element={<RequireAuth><CreateGroup /></RequireAuth>} />
+      <Route path="/groups/:id" element={<RequireAuth><GroupPage /></RequireAuth>} />
+      <Route path="/challenges" element={<RequireAuth><Challenges /></RequireAuth>} />
+      <Route path="/me" element={<RequireAuth><MePage /></RequireAuth>} />
+      <Route path="/spending" element={<RequireAuth><Spending /></RequireAuth>} />
+      <Route path="/friends" element={<RequireAuth><Friends /></RequireAuth>} />
+      <Route path="/messages" element={<RequireAuth><Messages /></RequireAuth>} />
+      <Route path="/messages/:username" element={<RequireAuth><Messages /></RequireAuth>} />
+      <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
+      <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
+      <Route path="*" element={<p>Page not found. <Link to="/">Go home</Link></p>} />
+    </Routes>
   );
 }

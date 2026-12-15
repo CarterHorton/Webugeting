@@ -247,6 +247,12 @@ r = await b(`/groups/${bgid}/subcategories`, { body: { label: "Tea", parentId: "
 check("members can't add group subcategories", r.status === 403);
 r = await a("/me/entries", { body: { amountCents: 100, categoryId: "delivery", date: today, groupIds: [bgid] } });
 check("budget challenge refuses earnings entries", r.status === 400);
+r = await b("/me/spending/monthly-budget", { method: "PUT", body: { amountCents: 120000 } });
+check("set a private monthly budget", r.status === 200 && r.data?.amountCents === 120000, JSON.stringify(r.data));
+r = await b("/me/spending/setup");
+check("monthly budget comes back with the spending setup", r.data?.monthlyBudgetCents === 120000);
+r = await b("/me/spending/monthly-budget", { method: "PUT", body: { amountCents: -1 } });
+check("monthly budget must be a positive amount", r.status === 400);
 
 const cron = await fetch(`${BASE}/__scheduled?cron=0+9+*+*+*`);
 check("cron trigger (needs --test-scheduled)", cron.ok);

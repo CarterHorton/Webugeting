@@ -160,6 +160,7 @@ export class UserDO extends EncryptedDurableObject<UserService> {
   async addSpendingSubcategory(raw: { label?: unknown; parentId?: unknown }) { return capture(async () => (await this.spending()).addSubcategory(raw)); }
   async removeSpendingSubcategory(id: string) { return capture(async () => (await this.spending()).removeSubcategory(id)); }
   async setSpendingEssentials(raw: unknown) { return capture(async () => (await this.spending()).setEssentials(raw)); }
+  async setMonthlyBudget(raw: unknown) { return capture(async () => (await this.spending()).setMonthlyBudget(raw)); }
   async addRecurringRule(raw: unknown, id: string, now: number) { return capture(async () => (await this.spending()).addRule(raw, id, now)); }
   async removeRecurringRule(id: string) { return capture(async () => (await this.spending()).removeRule(id)); }
   async runRecurring(now: number) { return capture(async () => (await this.spending()).runRecurring(now)); }
