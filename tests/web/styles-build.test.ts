@@ -24,4 +24,12 @@ describe("styles.css after production minification", () => {
     expect(rules.length).toBeGreaterThan(0);
     for (const rule of rules) expect(rule.slice(0, rule.indexOf("{")).trim()).toBe(":root");
   });
+
+  // A textarea's default `resize: both` let its drag handle pull it wider than its card.
+  it("lets text areas grow taller but never wider than their card", () => {
+    const rules = css.match(/(?<=^|})[^{}]*\btextarea\b[^{}]*\{[^{}]*\}/g) ?? [];
+    const declarations = rules.map((r) => r.slice(r.indexOf("{")));
+    expect(declarations.some((d) => d.includes("resize:vertical"))).toBe(true);
+    expect(declarations.some((d) => d.includes("max-width:100%"))).toBe(true);
+  });
 });
