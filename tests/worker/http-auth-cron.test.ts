@@ -217,7 +217,9 @@ describe("runDaily", () => {
   });
 
   it("says when a budget group's week had no leader", () => {
-    const over = { userId: "u2", username: "bob", dailyAllowanceCents: 1000, joinDate: "2026-12-07", days: new Map() };
+    // Sunday before joining counts the $10 allowance, then $70 on Tuesday: $80 of $70.
+    const days = new Map([["2026-12-08", { countingCents: 7000, logged: true, checkIn: false }]]);
+    const over = { userId: "u2", username: "bob", dailyAllowanceCents: 1000, joinDate: "2026-12-07", days };
     const snap = buildBudgetSnapshot("2026-12-06", [over], { startDate: "2026-12-06", endDate: "2026-12-20" }, 1);
     expect(budgetLeaderEmail("x@y.co", "<Savers>", "u", snap).text).toContain("No leader this week: everyone finished at or over budget.");
     expect(budgetLeaderEmail("x@y.co", "<Savers>", "u", snap).html).not.toContain("<Savers>");

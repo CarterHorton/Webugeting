@@ -175,19 +175,19 @@ describe("weekly budget snapshots", () => {
     return { g, raw };
   }
 
-  it("publishes Sunday 09:00 UTC with missing days counted in full, and only once", async () => {
+  it("publishes Sunday 09:00 UTC counting only the spending entered, and only once", async () => {
     const { g } = await twoWeeks();
     expect((await g.tick(at("2026-12-13T08:59:00Z"))).budgetPublished).toBeNull();
     const sunday = await g.tick(at("2026-12-13T09:00:00Z"));
     expect(sunday.published).toBeNull();
     const snap = sunday.budgetPublished;
     expect(snap?.weekId).toBe("2026-12-06");
-    // Alice: $35 of $70 (50% left). Bob: $20 + six unlogged days at $10 = $80 (−14%).
+    // Alice: $35 of $70 (50% left). Bob: $20 on Monday; his six empty days count $0, so $20 (71% left).
     expect(snap?.weekly.map((r) => [r.rank, r.username, r.spentCents, r.budgetCents, Math.round(r.pctLeft), r.daysLogged])).toEqual([
-      [1, "alice", 3_500, 7_000, 50, 7],
-      [2, "bob", 8_000, 7_000, -14, 1],
+      [1, "bob", 2_000, 7_000, 71, 1],
+      [2, "alice", 3_500, 7_000, 50, 7],
     ]);
-    expect(snap?.leaders).toEqual([alice]);
+    expect(snap?.leaders).toEqual([bob]);
     expect((await g.tick(at("2026-12-13T09:05:00Z"))).budgetPublished).toBeNull();
     expect((await g.budgetSnapshots(bob.userId)).weeks.map((w) => w.weekId)).toEqual(["2026-12-06"]);
   });
@@ -197,11 +197,11 @@ describe("weekly budget snapshots", () => {
     expect(await g.budgetStanding(bob.userId)).toBeNull();
     await g.tick(at("2026-12-13T09:00:00Z"));
     expect(await g.budgetStanding(bob.userId)).toEqual({
-      groupId: "g-budget", name: "No-Takeout Fortnight", rank: 2, memberCount: 2, pctLeft: -100 / 7, weekEnd: "2026-12-12", final: false,
+      groupId: "g-budget", name: "No-Takeout Fortnight", rank: 1, memberCount: 2, pctLeft: 500 / 7, weekEnd: "2026-12-12", final: false,
     });
     await g.tick(at("2026-12-20T09:00:00Z"));
-    // Final: Alice $105 of $140 (25% left).
-    expect(await g.budgetStanding(alice.userId)).toMatchObject({ rank: 1, pctLeft: 25, weekEnd: "2026-12-19", final: true });
+    // Final: Alice $35 of $140 (75% left), behind Bob's $20.
+    expect(await g.budgetStanding(alice.userId)).toMatchObject({ rank: 2, pctLeft: 75, weekEnd: "2026-12-19", final: true });
   });
 
   it("locks the published week: later spending for it is refused", async () => {
@@ -218,11 +218,11 @@ describe("weekly budget snapshots", () => {
     expect(end.done).toBe(true);
     const { weeks, final } = await g.budgetSnapshots(alice.userId);
     expect(weeks.map((w) => w.weekId)).toEqual(["2026-12-13", "2026-12-06"]);
-    // Nothing was logged in week two, so both spent the full $70 there: Alice $105 of $140, Bob $150.
+    // Nothing was entered in week two, so it adds $70 of budget and $0 spent: Bob $20 of $140, Alice $35.
     expect(final?.final).toBe(true);
     expect(final?.cumulative.map((r) => [r.username, r.spentCents, r.budgetCents])).toEqual([
-      ["alice", 10_500, 14_000],
-      ["bob", 15_000, 14_000],
+      ["bob", 2_000, 14_000],
+      ["alice", 3_500, 14_000],
     ]);
   });
 
@@ -232,7 +232,7 @@ describe("weekly budget snapshots", () => {
     await g.purgeUser(alice.userId);
     const [snap] = (await g.budgetSnapshots(bob.userId)).weeks;
     expect(snap?.weekly.map((r) => [r.rank, r.username])).toEqual([[1, "bob"]]);
-    expect(snap?.leaders).toEqual([]); // Bob finished over budget
+    expect(snap?.leaders).toEqual([bob]); // the only one left, with 71% left
     expect([...raw.data.keys()].filter((k) => k.includes(alice.userId))).toEqual([]);
     expect((await g.detail(bob.userId, created)).budgetView?.budgets).toEqual({ [bob.userId]: 7_000 });
   });
@@ -250,27 +250,27 @@ describe("weekly budget snapshots", () => {
     const week = ["06", "07", "08", "09", "10", "11", "12"].map((d) => `2026-12-${d}`);
     const sat = at("2026-12-12T12:00:00Z");
     const share = (id: string, date: string, amountCents: number) => ({ id, amountCents, categoryId: "coffee", date, note: `${id} note`, createdAt: sat });
-    // Week one: Alice $5 a day ($35, 50% left), Cara $2 a day ($14, 80%), Bob $20 on Monday only ($80 with unlogged days, −14%).
+    // Week one: Alice $5 a day ($35, 50% left), Cara $2 a day ($14, 80%), Bob $20 on Monday only ($20, 71%).
     await g.receiveBudgetDays(alice.userId, week.map((d) => (d === "2026-12-08" ? { ...day(d, 500), shared: [share("s-alice", d, 500)] } : day(d, 500))), sat);
     await g.receiveBudgetDays(cara.userId, week.map((d) => day(d, 200)), sat);
     await g.receiveBudgetDays(bob.userId, [{ ...day("2026-12-07", 2_000), shared: [share("s-bob", "2026-12-07", 2_000)] }], sat);
-    // Week two: nobody logs, so everyone spends the full $70. Final: Cara $84 of $140 (40%), Alice $105 (25%), Bob $150 (−7%).
+    // Week two: nobody enters anything, so everyone has 100% left. Final: Cara $14 of $140 (90%), Bob $20 (86%), Alice $35 (75%).
     await g.tick(at("2026-12-20T09:00:00Z"));
     const before = await g.budgetSnapshots(bob.userId);
-    expect(before.weeks[1]?.weekly.map((r) => [r.rank, r.username])).toEqual([[1, "cara"], [2, "alice"], [3, "bob"]]);
+    expect(before.weeks[1]?.weekly.map((r) => [r.rank, r.username])).toEqual([[1, "cara"], [2, "bob"], [3, "alice"]]);
 
     expect(await g.purgeUser(alice.userId)).toEqual({ empty: false, inviteCode: null });
 
     const { weeks, final } = await g.budgetSnapshots(bob.userId);
     const [weekTwo, weekOne] = weeks;
-    expect(weekOne?.weekly.map((r) => [r.rank, r.username, r.spentCents])).toEqual([[1, "cara", 1_400], [2, "bob", 8_000]]);
+    expect(weekOne?.weekly.map((r) => [r.rank, r.username, r.spentCents])).toEqual([[1, "cara", 1_400], [2, "bob", 2_000]]);
     expect(weekOne?.cumulative.map((r) => [r.rank, r.username])).toEqual([[1, "cara"], [2, "bob"]]);
     expect(weekOne?.leaders).toEqual([cara]);
-    // Both spent exactly $70 in week two: tied at 0% left, so no leader.
+    // Neither spent anything in week two: tied at 100% left, so co-leaders.
     expect(weekTwo?.weekly.map((r) => [r.rank, r.username])).toEqual([[1, "bob"], [1, "cara"]]);
-    expect(weekTwo?.leaders).toEqual([]);
-    expect(final?.cumulative.map((r) => [r.rank, r.username, r.spentCents, r.budgetCents])).toEqual([[1, "cara", 8_400, 14_000], [2, "bob", 15_000, 14_000]]);
-    expect(final?.leaders).toEqual([]); // week two decides the final week's leader
+    expect(weekTwo?.leaders).toEqual([bob, cara]);
+    expect(final?.cumulative.map((r) => [r.rank, r.username, r.spentCents, r.budgetCents])).toEqual([[1, "cara", 1_400, 14_000], [2, "bob", 2_000, 14_000]]);
+    expect(final?.leaders).toEqual([bob, cara]); // week two decides the final week's leader
 
     const spending = await g.spending(cara.userId);
     expect(spending.feed.map((s) => s.id)).toEqual(["s-bob"]);

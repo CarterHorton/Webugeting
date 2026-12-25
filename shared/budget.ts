@@ -39,7 +39,7 @@ export interface BudgetMember {
   userId: string;
   username: string;
   dailyAllowanceCents: number;
-  /** ISO date the member joined; earlier days count as the full allowance spent. */
+  /** ISO date the member joined; days before it count as the full allowance spent. */
   joinDate: string;
   /** Keyed by ISO date. Days not present have no spending, entry or check-in. */
   days: ReadonlyMap<string, DayFacts>;
@@ -65,9 +65,11 @@ export interface BudgetScore {
 const NO_FACTS: DayFacts = { countingCents: 0, logged: false, checkIn: false };
 
 /**
- * Scores one member over `span`. With `today` (the live board) days after today are left out
- * of the period and today counts at its actual spending so far; without it (an official
- * snapshot) every day of the span is past and final.
+ * Scores one member over `span`. Every day counts at the spending entered for it (recurring
+ * entries included); a day with nothing entered counts $0, so a week can be entered all at
+ * once, back-dated, before it publishes. Days before the member joined count as the full
+ * allowance spent. With `today` (the live board) days after today are left out of the period;
+ * without it (an official snapshot) every day of the span counts.
  */
 export function scoreMember(member: BudgetMember, span: Span, today?: string): BudgetScore {
   const allowance = member.dailyAllowanceCents;
@@ -82,10 +84,9 @@ export function scoreMember(member: BudgetMember, span: Span, today?: string): B
       continue;
     }
     const f = member.days.get(day) ?? NO_FACTS;
-    const isLogged = f.logged || f.checkIn;
-    if (isLogged) daysLogged++;
+    if (f.logged || f.checkIn) daysLogged++;
     if (f.checkIn && f.countingCents === 0) noSpendDays++;
-    spent += isLogged || day === today ? f.countingCents : Math.max(allowance, f.countingCents);
+    spent += f.countingCents;
   }
   const budgetCents = Math.round(budget);
   const spentCents = Math.round(spent);

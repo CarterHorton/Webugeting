@@ -106,12 +106,11 @@ For one member over a period (a week, or the whole challenge so far):
 - **Budget** = daily allowance × number of days in the period.
 - **Spent** = the sum over each day of:
   - days **before the member joined**: the daily allowance (assumed spent in full);
-  - **unlogged past days**: the daily allowance, or the day's counting spending if that is higher (recurring entries can land on an unlogged day; that must never help);
-  - **logged days**: that day's counting spending.
+  - every other day: that day's counting spending, recurring entries included. A day with nothing entered counts **$0** (changed 2026-12-25, QUESTIONS B64; it was the daily allowance), so a week can be entered all at once, back-dated, before Sunday.
 - **% left** = (budget − spent) ÷ budget. **It can go negative** (−20% means 20% over budget).
 - There are **no skip days or pass days**. Every day of the challenge counts.
-- **Live ("this week so far") board:** covers days up to today. Only *past* days can be unlogged; today counts at its actual spending so far.
-- **Official weekly snapshot:** published Sunday 09:00 UTC like hustle snapshots; the week's entries and check-ins then lock. Missing days are final at that point.
+- **Live ("this week so far") board:** covers days up to today, each at the spending entered so far.
+- **Official weekly snapshot:** published Sunday 09:00 UTC like hustle snapshots, from the spending entered by then; the week then locks for the challenge. Spending entered later for that week stays in the member's own views and never changes the result.
 
 ### Ranking
 - Rank by % left, highest first. **Tiebreaker: more no-spend days.** Still tied: shared rank and co-leaders, using the existing "1224" ranking.
@@ -130,7 +129,7 @@ For one member over a period (a week, or the whole challenge so far):
 ## 8. Honesty
 
 - **Honor system.** Missing a purchase can't be detected without bank access, which costs money and would hold users' bank logins. Neither is acceptable.
-- What keeps it honest: **days logged** is on the board, budgets are visible to the group, and unlogged days count as full spending, so not logging never helps.
+- What keeps it honest: **days logged** is on the board and budgets are visible to the group. Days with nothing entered count $0 (B64), so a member who never logs looks like a perfect saver; the days-logged column is what shows it.
 
 ## 9. Privacy
 
@@ -162,7 +161,7 @@ v1 logging must be fast without OCR: a large amount field, recently used categor
 ## 12. Tests that must exist
 
 - Allowance conversion for week / month / whole challenge, including cent rounding.
-- Scoring: late joiner, unlogged past day, unlogged day with a counting recurring entry, logged day, today on the live board, negative % left.
+- Scoring: late joiner, a past day with nothing entered ($0), an unlogged day with a counting recurring entry, logged day, a week entered at once, negative % left.
 - Recurring entries never make a day logged.
 - No-spend day needs a check-in and zero counting spending.
 - Ranking tiebreaker on no-spend days; no leader when everyone is ≤ 0%.
