@@ -109,6 +109,29 @@ describe("the Log sheet", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("enters a whole week on Saturday: back-dated days reach the challenge, and the day carries over", async () => {
+    vi.setSystemTime(new Date(2026, 11, 12, 18));
+    const { posted } = fakeServer();
+    renderAt("/dashboard");
+    fireEvent.keyDown(window, { key: "n" });
+    const sheet = await screen.findByRole("dialog", { name: "Log" });
+    fireEvent.click(within(sheet).getByRole("button", { name: /^Spending/ }));
+    const days = within(await within(sheet).findByRole("group", { name: "Day" })).getAllByRole("button");
+    expect(days.map((b) => b.textContent)).toEqual(["Sun 6", "Mon 7", "Tue 8", "Wed 9", "Thu 10", "Fri 11", "Today"]);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Wed 9" }));
+    fireEvent.change(within(sheet).getByLabelText("Amount"), { target: { value: "30" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Dining & takeout" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Log spending" }));
+
+    const done = await screen.findByRole("dialog", { name: "Logged" });
+    // Wednesday's $30 moved the live board: Alice ($35) is now behind Bob ($20).
+    expect(await within(done).findByRole("heading", { name: "Down to #2 of 2" })).toBeTruthy();
+    fireEvent.click(within(done).getByRole("button", { name: "Log another" }));
+    const again = await screen.findByRole("dialog", { name: "Log" });
+    expect(within(await within(again).findByRole("group", { name: "Day" })).getByRole("button", { name: "Wed 9" }).getAttribute("aria-pressed")).toBe("true");
+    expect(posted).toEqual([expect.objectContaining({ date: "2026-12-09", amountCents: 3_000 })]);
+  });
+
   it("logs a no-spend day as a check-in", async () => {
     fakeServer();
     renderAt("/dashboard");

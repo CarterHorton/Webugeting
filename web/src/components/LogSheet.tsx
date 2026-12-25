@@ -118,6 +118,8 @@ function LogSheet({ kind, onKind, onSaved, onClose }: { kind: LogKind | null; on
   const [loadError, setLoadError] = useState("");
   const [saved, setSaved] = useState<Saved | null>(null);
   const [after, setAfter] = useState<LiveBoard[] | null>(null);
+  /** The day of the last spending logged, so "Log another" stays on it while entering a week. */
+  const [spendDate, setSpendDate] = useState<string | undefined>(undefined);
   const dialog = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -193,7 +195,11 @@ function LogSheet({ kind, onKind, onSaved, onClose }: { kind: LogKind | null; on
                     recent={data?.recent ?? []}
                     subcategories={data?.setup.subcategories ?? []}
                     groupSubcategories={data?.groupSubs ?? []}
-                    onSaved={(entry) => void record({ kind: "spending", entry })}
+                    defaultDate={spendDate}
+                    onSaved={(entry) => {
+                      setSpendDate(entry.date);
+                      void record({ kind: "spending", entry });
+                    }}
                   />
                 ) : kind === "earnings" ? (
                   <EntryForm groups={data?.hustleGroups ?? []} onSaved={(entry) => void record({ kind: "earnings", entry })} />
