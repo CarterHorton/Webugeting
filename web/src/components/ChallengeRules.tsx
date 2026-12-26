@@ -137,7 +137,7 @@ const budget: ChallengeRules<BudgetRulesAnswers> = {
             </select>
           </label>
         </div>
-        <p className="muted small">What counts locks when the first spending is logged. Ranked by % of the budget left; unlogged days count as the full budget spent.</p>
+        <p className="muted small">What counts locks when the first spending is logged. Ranked by % of the budget left. Days with nothing entered count as $0, and purchases can be entered for earlier days until the week becomes official on Sunday.</p>
       </>
     );
   },

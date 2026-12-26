@@ -56,17 +56,28 @@ describe("scoreMember", () => {
     expect(s.pctLeft).toBeCloseTo(57.142857, 5);
   });
 
-  it("counts an unlogged past day as the full allowance", () => {
-    // 6 logged days at $0, Thursday unlogged => $10 of $70
+  it("counts nothing for a past day with nothing entered, and leaves it out of days logged", () => {
+    // 6 logged days at $0, Thursday has nothing at all => $0 of $70, 100% left
     const s = scoreMember(member(fullWeek(0, { "2026-12-10": unlogged(0) })), WEEK);
-    expect(s.spentCents).toBe(1000);
-    expect(s.daysLogged).toBe(6);
+    expect(s).toMatchObject({ budgetCents: 7000, spentCents: 0, pctLeft: 100, daysLogged: 6 });
+    // Missing from the map entirely is the same
+    const days = fullWeek(0);
+    delete days["2026-12-10"];
+    expect(scoreMember(member(days), WEEK)).toMatchObject({ spentCents: 0, daysLogged: 6 });
   });
 
-  it("counts an unlogged day at its recurring spending when that is higher than the allowance", () => {
-    // Thursday unlogged but a recurring $25 subscription landed on it => $25, not $10
-    const s = scoreMember(member(fullWeek(0, { "2026-12-10": unlogged(2500) })), WEEK);
-    expect(s.spentCents).toBe(2500);
+  it("counts an unlogged day at its recurring spending only, never the allowance", () => {
+    // Thursday unlogged: a recurring $25 subscription counts $25, a recurring $4 one counts $4 (not $10)
+    expect(scoreMember(member(fullWeek(0, { "2026-12-10": unlogged(2500) })), WEEK).spentCents).toBe(2500);
+    expect(scoreMember(member(fullWeek(0, { "2026-12-10": unlogged(400) })), WEEK).spentCents).toBe(400);
+  });
+
+  it("scores a week entered all at once the same as one entered day by day", () => {
+    // The live board on Saturday before anything is entered, then after the whole week is entered back-dated
+    const empty = scoreMember(member({}), WEEK, "2026-12-12");
+    expect(empty).toMatchObject({ budgetCents: 7000, spentCents: 0, daysLogged: 0 });
+    const entered = scoreMember(member(fullWeek(500)), WEEK, "2026-12-12");
+    expect(entered).toEqual(scoreMember(member(fullWeek(500)), WEEK));
   });
 
   it("counts today at its actual spending so far on the live board, and leaves out later days", () => {

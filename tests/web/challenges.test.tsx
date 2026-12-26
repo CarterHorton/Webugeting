@@ -143,6 +143,8 @@ describe("creating a challenge", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Coffee & snacks" }));
     fireEvent.change(screen.getByLabelText("Budget amount"), { target: { value: "150" } });
     fireEvent.change(screen.getByLabelText("Per"), { target: { value: "week" } });
+    expect(screen.getByText(/Days with nothing entered count as \$0/)).toBeTruthy();
+    expect(screen.queryByText(/full budget spent/)).toBeNull();
     next();
 
     expect(screen.getByText("Everyone gets $150/week for Dining & takeout and Coffee & snacks; ranked by % left.")).toBeTruthy();

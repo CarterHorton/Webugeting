@@ -129,7 +129,9 @@ function Rules({ group }: { group: GroupDetail }) {
       <h2 id="challenge-rules" className="eyebrow">Rules</h2>
       <p>
         {group.budgetRules ? budgetRulesSentence(group.budgetRules) : group.trackExpenses ? "Ranked by profit (earned − spent)." : "Ranked by money earned."}{" "}
-        Each week becomes official Sunday at 09:00 UTC.
+        {group.budgetRules
+          ? "Days with nothing entered count as $0. You can enter earlier days of the week until it becomes official Sunday at 09:00 UTC."
+          : "Each week becomes official Sunday at 09:00 UTC."}
       </p>
       {group.description && <p>{group.description}</p>}
     </section>

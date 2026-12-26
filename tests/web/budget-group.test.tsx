@@ -89,6 +89,7 @@ describe("a budget challenge's group page", () => {
     const rules = await screen.findByRole("region", { name: "Rules" });
     expect(rules.textContent).toContain("Everyone gets $70/week for non-essentials; ranked by % left.");
     expect(rules.textContent).not.toContain("anked by money earned");
+    expect(rules.textContent).toContain("Days with nothing entered count as $0. You can enter earlier days of the week until it becomes official Sunday at 09:00 UTC.");
   });
 
   it("shows this week so far and the whole challenge, computed from the members' days", async () => {

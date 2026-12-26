@@ -13,7 +13,7 @@ import {
   type PersonalSubcategory,
   type SpendingCategoryId,
 } from "../../../shared/spending-categories";
-import { addDays, isWithinPersonalHistory, PERSONAL_HISTORY_DAYS } from "../../../shared/time";
+import { addDays, isEntryDateLocked, isoDateToMs, isWithinPersonalHistory, PERSONAL_HISTORY_DAYS, weekIdForDate } from "../../../shared/time";
 import { NOTE_MAX } from "../../../shared/validation";
 import { api, errorText } from "../api";
 import { CategoryBars } from "../components/CategoryBars";
@@ -278,19 +278,23 @@ export function SpendingForm({
   recent,
   subcategories,
   groupSubcategories = [],
+  defaultDate,
   onSaved,
 }: {
   recent: readonly SpendingEntry[];
   subcategories: readonly PersonalSubcategory[];
   /** Subcategories from the user's active budget challenges (only that challenge sees the choice). */
   groupSubcategories?: readonly GroupSubcategoryChoice[];
+  /** The day to start on, e.g. the last one used when entering a week at once. Today by default. */
+  defaultDate?: string;
   onSaved: (e: SpendingEntry) => void;
 }) {
   const today = localToday();
   const [amount, setAmount] = useState("");
   const [categoryId, setCategoryId] = useState<SpendingCategoryId | null>(null);
   const [subcategoryId, setSubcategoryId] = useState("");
-  const [date, setDate] = useState(today);
+  // The day stays picked after each save, so a week can be entered one day at a time.
+  const [date, setDate] = useState(defaultDate ?? today);
   const [note, setNote] = useState("");
   const [shared, setShared] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -324,7 +328,8 @@ export function SpendingForm({
       onSaved(saved);
       setAmount("");
       setNote("");
-      setMessage({ kind: "ok", text: `Logged ${formatCents(saved.amountCents)} on ${spendingCategoryLabel(saved.categoryId)}.` });
+      const day = saved.date === today ? "" : ` for ${dayLabel(saved.date, { weekday: "short", month: "short", day: "numeric" })}`;
+      setMessage({ kind: "ok", text: `Logged ${formatCents(saved.amountCents)} on ${spendingCategoryLabel(saved.categoryId)}${day}.` });
     } catch (err) {
       setMessage({ kind: "error", text: errorText(err) });
     }
@@ -379,6 +384,16 @@ export function SpendingForm({
             </select>
           </label>
         )}
+        <fieldset className="chip-group" role="group" aria-label="Day">
+          <legend>Day</legend>
+          <div className="chips">
+            {weekSoFar(today).map((d) => (
+              <button type="button" key={d} className={date === d ? "chip on" : "chip"} aria-pressed={date === d} onClick={() => setDate(d)}>
+                {d === today ? "Today" : `${dayLabel(d, { weekday: "short" })} ${Number(d.slice(8))}`}
+              </button>
+            ))}
+          </div>
+        </fieldset>
         <div className="row">
           <label>
             Date
@@ -389,6 +404,13 @@ export function SpendingForm({
             <input value={note} maxLength={NOTE_MAX} onChange={(e) => setNote(e.target.value)} />
           </label>
         </div>
+        {date < today && (
+          <p className="muted small">
+            {isEntryDateLocked(date, Date.now())
+              ? "That week is already final in challenges, so this counts in your own budget only."
+              : "Counts in your budget challenges until this week becomes official Sunday at 09:00 UTC."}
+          </p>
+        )}
         <label className="check">
           <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
           Share this <span className="muted small">(show the details in your budget challenges' feeds)</span>
@@ -398,6 +420,18 @@ export function SpendingForm({
       </form>
     </section>
   );
+}
+
+/** Sunday of `today`'s week through today: the days a challenge still takes spending for. */
+function weekSoFar(today: string): string[] {
+  const days: string[] = [];
+  for (let d = weekIdForDate(today); d <= today; d = addDays(d, 1)) days.push(d);
+  return days;
+}
+
+/** An ISO date in words, read as a calendar date (no time zone shift). */
+function dayLabel(date: string, format: Intl.DateTimeFormatOptions): string {
+  return new Date(isoDateToMs(date)).toLocaleDateString("en-US", { ...format, timeZone: "UTC" });
 }
 
 /** A budget challenge's subcategory, offered when logging spending. */

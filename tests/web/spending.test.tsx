@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpendingEntry } from "../../shared/spending";
 import { CategorySettings, CheckInButton, IncomeForm, MonthlyOverview, RecurringRules, SpendingForm } from "../../web/src/pages/Spending";
 import type { RecurringRule } from "../../shared/recurring";
@@ -61,6 +61,49 @@ describe("SpendingForm", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/me/spending/entries");
     expect(JSON.parse(String(init.body))).toMatchObject({ amountCents: 1250, categoryId: "dining", shared: false });
+  });
+});
+
+describe("SpendingForm for earlier days", () => {
+  // Tuesday 2026-12-08, local noon: the week is Sunday 12-06 .. Saturday 12-12.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 8, 12));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("offers this week's days so far as one-tap choices", () => {
+    render(<SpendingForm recent={[]} subcategories={[]} onSaved={() => {}} />);
+    const days = within(screen.getByRole("group", { name: "Day" })).getAllByRole("button");
+    expect(days.map((b) => b.textContent)).toEqual(["Sun 6", "Mon 7", "Today"]);
+    expect(days.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
+    fireEvent.click(days[0] as HTMLElement);
+    expect((screen.getByLabelText("Date") as HTMLInputElement).value).toBe("2026-12-06");
+    expect(screen.getByText("Counts in your budget challenges until this week becomes official Sunday at 09:00 UTC.")).toBeTruthy();
+  });
+
+  it("says when a day's week is already final in challenges", () => {
+    render(<SpendingForm recent={[]} subcategories={[]} onSaved={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-12-04" } });
+    expect(screen.getByText("That week is already final in challenges, so this counts in your own budget only.")).toBeTruthy();
+  });
+
+  it("keeps the chosen day for the next entry and names it in the confirmation", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Partial<SpendingEntry>;
+      return new Response(JSON.stringify(entry({ ...body, id: "new" })), { status: 201 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SpendingForm recent={[]} subcategories={[]} defaultDate="2026-12-07" onSaved={() => {}} />);
+    expect(within(screen.getByRole("group", { name: "Day" })).getByRole("button", { name: "Mon 7" }).getAttribute("aria-pressed")).toBe("true");
+    for (const amount of ["12.50", "4.00"]) {
+      fireEvent.change(screen.getByLabelText("Amount"), { target: { value: amount } });
+      fireEvent.click(screen.getByRole("button", { name: "Dining & takeout" }));
+      fireEvent.click(screen.getByRole("button", { name: "Log spending" }));
+      await screen.findByText(`Logged $${amount} on Dining & takeout for Mon, Dec 7.`);
+    }
+    const dates = fetchMock.mock.calls.map(([, init]) => (JSON.parse(String(init?.body)) as { date: string }).date);
+    expect(dates).toEqual(["2026-12-07", "2026-12-07"]);
   });
 });
 

@@ -247,8 +247,8 @@ describe("spending totals per category and the group audience (§9)", () => {
     expect(detail.budgetView?.budgets[bob.userId]).toBe(30_000);
     const board = liveBudgetBoards(detail, await a.spending(alice.userId), "2026-12-09");
     const row = board?.week.find((r) => r.userId === bob.userId);
-    // Week of Dec 6: Dec 6-8 unlogged (the $9.86 allowance each), Dec 9 $25.00 => $54.57 of $39.43.
-    expect(row).toMatchObject({ budgetCents: 3_943, spentCents: 5_457 });
-    expect(Math.round(row?.pctLeft ?? 0)).toBe(-38);
+    // Week of Dec 6: Dec 6-8 have nothing entered ($0), Dec 9 $25.00 => $25.00 of $39.43.
+    expect(row).toMatchObject({ budgetCents: 3_943, spentCents: 2_500 });
+    expect(Math.round(row?.pctLeft ?? 0)).toBe(37);
   });
 });
